@@ -15,7 +15,7 @@ Grab the latest macOS build from the [Releases page](https://github.com/GZPavlov
 
 > Since this isn't signed with an Apple Developer certificate, the first time you open it you'll need to **right-click → Open → Open** to bypass Gatekeeper's warning.
 
-There's no packaged Windows build published yet — see [Building for Windows](#building-for-windows) to build `GetClip.exe` yourself in the meantime.
+On Windows, download `GetClip.exe` from the [Releases page](https://github.com/GZPavlov23/getclip/releases) and run it — ffmpeg is bundled in. Since it isn't signed, Windows SmartScreen will warn you the first time: click **More info → Run anyway**.
 
 ## Features
 
