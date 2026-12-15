@@ -12,10 +12,19 @@ CACHE_SIZE = (160, 90)
 MAX_CACHED = 400
 
 
+MAX_THUMBNAIL_BYTES = 10 * 1024 * 1024
+
+
 def load_thumbnail(url: str, size: tuple[int, int]) -> Image.Image:
     """Download a thumbnail and crop it to fill `size`, so tall TikTok frames match wide YouTube ones."""
+    # The link comes from the video site's data, so only fetch web addresses (not local files)
+    # and don't read more than a thumbnail could reasonably be.
+    if not url.lower().startswith(("https://", "http://")):
+        raise ValueError("Thumbnails are only loaded from the web")
     with urlopen(url) as response:
-        raw_bytes = response.read()
+        raw_bytes = response.read(MAX_THUMBNAIL_BYTES + 1)
+    if len(raw_bytes) > MAX_THUMBNAIL_BYTES:
+        raise ValueError("Thumbnail too large")
 
     image = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
     return ImageOps.fit(image, size)

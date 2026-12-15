@@ -23,3 +23,13 @@ def test_cache_keeps_only_the_newest(tmp_path, monkeypatch):
 def test_rounded_and_placeholder_have_the_requested_size():
     assert thumbnail.rounded(Image.new("RGB", (300, 500)), (80, 45), 6).size == (80, 45)
     assert thumbnail.placeholder((80, 45), 6).size == (80, 45)
+
+
+def test_thumbnails_are_only_loaded_from_the_web(tmp_path):
+    import pytest
+    from getclip.ui.thumbnail import load_thumbnail
+    local = tmp_path / "secret.png"
+    local.write_bytes(b"not for the app")
+    for url in (local.as_uri(), "ftp://example.com/a.jpg", "data:image/png;base64,AAAA"):
+        with pytest.raises(ValueError):
+            load_thumbnail(url, (80, 45))
