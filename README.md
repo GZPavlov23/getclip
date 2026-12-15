@@ -55,6 +55,23 @@
   </tr>
 </table>
 
+## How it works
+
+<img src="assets/readme/how-it-works.jpg" alt="Four steps joined by a glowing line: Paste a link, Preview the video, Download it with a progress bar, Done with the video in a folder">
+
+Behind the window, this is what happens:
+
+```mermaid
+flowchart LR
+    A["You paste a link"] --> B{"YouTube, TikTok,<br>Instagram or Twitch?"}
+    B -- No --> X["GetClip says the site<br>isn't supported"]
+    B -- Yes --> C["yt-dlp reads the title,<br>length and thumbnail"]
+    C --> D["You see the preview<br>and pick your options"]
+    D --> E["yt-dlp downloads<br>the video"]
+    E --> F["ffmpeg joins video and sound,<br>trims and converts to MP4 or MP3"]
+    F --> G["The file is in your folder<br>and in your History"]
+```
+
 ## Supported sites
 
 | Site | What works |
