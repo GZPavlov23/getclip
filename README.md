@@ -86,7 +86,9 @@ The app isn't signed, so the first time you open it Windows SmartScreen may show
 
    Not sure which you have? Click the Apple menu → **About This Mac** and look at **Chip** or **Processor**.
 2. Unzip it and drag `GetClip.app` into Applications.
-3. The app isn't signed, so the first time you open it, **right-click it → Open → Open**.
+3. Open it. The app isn't signed by Apple, so the first time macOS says it can't check GetClip and won't open it. Click **Done**, then open **System Settings → Privacy & Security**, scroll down to the message about GetClip and click **Open Anyway**. Confirm with your password, and GetClip opens. You only need to do this once.
+
+   On macOS 14 (Sonoma) or older you can instead right-click the app and choose **Open → Open**.
 
 ## How to use it
 

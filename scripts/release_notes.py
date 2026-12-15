@@ -17,7 +17,7 @@ INSTALL_NOTES = """
 - **Mac with Apple Silicon (M1 and newer):** `GetClip-mac-apple-silicon.zip`
 - **Mac with an Intel processor:** `GetClip-mac-intel.zip`
 
-On a Mac, unzip it and drag `GetClip.app` into Applications. The first time you open it, right-click the app and choose **Open → Open**.
+On a Mac, unzip it and drag `GetClip.app` into Applications. The first time you open it, macOS won't open it because it isn't signed by Apple: click **Done**, then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. (On macOS 14 or older, right-click the app and choose **Open → Open** instead.)
 
 ffmpeg is built into every download, so there's nothing else to install.
 """
