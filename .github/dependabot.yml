@@ -1,0 +1,15 @@
+# Once a week, open a pull request when an action or a Python package has a new version.
+# Everything is pinned to exact versions, so nothing changes until such a pull request is merged.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python-packages:
+        patterns: ["*"]
