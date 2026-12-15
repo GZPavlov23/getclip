@@ -177,7 +177,7 @@ The [Build and release](.github/workflows/release.yml) workflow runs the tests, 
 
 **To build on your own computer:**
 - macOS: with the virtual environment active, run `./build.sh`. It creates `dist/GetClip.app` and `dist/GetClip.zip`.
-- Windows: `pip install -r requirements.txt pyinstaller`, then `pyinstaller GetClip.win.spec`. It creates `dist\GetClip.exe`.
+- Windows: `pip install -r requirements.txt pyinstaller`, then `pyinstaller GetClip.win.spec`. It creates `dist\GetClip.exe` and the folder `dist\GetClip\`. To make the installer as well, install [Inno Setup](https://jrsoftware.org/isinfo.php) and run `iscc /DAppVersion=0.5.0 installer\GetClip.iss`, which creates `dist\GetClip-Setup.exe`.
 
 ## Project structure
 
@@ -189,6 +189,7 @@ The code is split into three layers. Each layer only uses the layers listed abov
 | [`getclip/services/`](getclip/services) | Talking to the outside world: downloading with yt-dlp, notifications, opening Finder or Explorer, and checking GitHub for updates. |
 | [`getclip/ui/`](getclip/ui) | The CustomTkinter window and thumbnail loading. |
 | [`tests/`](tests) | pytest tests for the core and services layers. |
+| [`installer/`](installer) | The Inno Setup script for the Windows installer. |
 | [`scripts/`](scripts) | Helpers: `make_icon.py` draws the app icon and writes its PNG, ICNS and ICO files; `release_notes.py` turns a changelog entry into release notes. |
 
 ## Contributing
@@ -229,7 +230,7 @@ Bug reports and ideas are welcome in [Issues](https://github.com/GZPavlov23/getc
 
 ## Built with
 
-[yt-dlp](https://github.com/yt-dlp/yt-dlp) for downloading, [ffmpeg](https://ffmpeg.org) (via [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg)) for joining and converting, [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for the interface, and [PyInstaller](https://pyinstaller.org) to package the apps.
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) for downloading, [ffmpeg](https://ffmpeg.org) (via [imageio-ffmpeg](https://github.com/imageio/imageio-ffmpeg)) for joining and converting, [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for the interface, and [PyInstaller](https://pyinstaller.org) to package the apps and [Inno Setup](https://jrsoftware.org/isinfo.php) for the Windows installer.
 
 ## License
 

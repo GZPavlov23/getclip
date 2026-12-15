@@ -32,10 +32,20 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt pyinstaller
       - run: pyinstaller GetClip.win.spec
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          $version = python -c "from getclip.core.config import APP_VERSION; print(APP_VERSION)"
+          & $iscc "/DAppVersion=$version" installer\GetClip.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: GetClip-windows
-          path: dist/GetClip.exe
+          path: |
+            dist/GetClip.exe
+            dist/GetClip-Setup.exe
 
   mac:
     needs: test

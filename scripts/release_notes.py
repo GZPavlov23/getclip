@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 INSTALL_NOTES = """
 ## Download
-- **Windows:** `GetClip.exe`. The first time you open it, SmartScreen will warn you: click **More info → Run anyway**.
+- **Windows:** `GetClip-Setup.exe` installs GetClip with a Start menu shortcut and an uninstaller. Prefer no install? `GetClip.exe` runs on its own from anywhere. The first time you open either, SmartScreen may warn you: click **More info → Run anyway**.
 - **Mac with Apple Silicon (M1 and newer):** `GetClip-mac-apple-silicon.zip`
 - **Mac with an Intel processor:** `GetClip-mac-intel.zip`
 
