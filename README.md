@@ -189,7 +189,7 @@ The code is split into three layers. Each layer only uses the layers listed abov
 | [`getclip/services/`](getclip/services) | Talking to the outside world: downloading with yt-dlp, notifications, opening Finder or Explorer, and checking GitHub for updates. |
 | [`getclip/ui/`](getclip/ui) | The CustomTkinter window and thumbnail loading. |
 | [`tests/`](tests) | pytest tests for the core and services layers. |
-| [`scripts/`](scripts) | Release helpers: `release_notes.py` turns a changelog entry into release notes. |
+| [`scripts/`](scripts) | Helpers: `make_icon.py` draws the app icon and writes its PNG, ICNS and ICO files; `release_notes.py` turns a changelog entry into release notes. |
 
 ## Contributing
 
