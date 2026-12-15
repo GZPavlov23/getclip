@@ -11,6 +11,7 @@ How an update is installed depends on how GetClip is running:
   GetClip to quit, swaps in the new GetClip.app and opens it.
 - Running from source: there's nothing to install, so the release page is shown instead.
 """
+import hashlib
 import json
 import os
 import platform
@@ -49,22 +50,32 @@ class InstallKind(Enum):
 class Release:
     version: str
     page_url: str
-    assets: dict[str, str] = field(default_factory=dict)  # file name -> download link
+    assets: dict[str, str] = field(default_factory=dict)   # file name -> download link
+    digests: dict[str, str] = field(default_factory=dict)  # file name -> SHA-256, from GitHub
 
 
 def latest_release(repo: str = REPO) -> Release:
     url = GITHUB_API_URL.format(repo=repo)
     with urlopen(url, headers={"Accept": "application/vnd.github+json"}) as response:
         data = json.load(response)
-    return Release(
-        version=data.get("tag_name", "").lstrip("v"),
-        page_url=data.get("html_url", "") or f"https://github.com/{repo}/releases/latest",
-        assets={
-            asset["name"]: asset["browser_download_url"]
-            for asset in data.get("assets", [])
-            if asset.get("name") and asset.get("browser_download_url")
-        },
-    )
+    return release_from_api(data, repo)
+
+
+def release_from_api(data: dict, repo: str = REPO) -> Release:
+    """Keep only files that are this repository's own release files and that GitHub gives a
+    SHA-256 checksum for, so an update can't come from anywhere else or arrive altered."""
+    own_downloads = f"https://github.com/{repo}/releases/download/"
+    assets, digests = {}, {}
+    for asset in data.get("assets", []):
+        name, link, digest = asset.get("name"), asset.get("browser_download_url", ""), asset.get("digest") or ""
+        if name and link.startswith(own_downloads) and digest.startswith("sha256:"):
+            assets[name] = link
+            digests[name] = digest.removeprefix("sha256:").lower()
+
+    page_url = data.get("html_url", "")
+    if not page_url.startswith(f"https://github.com/{repo}/"):
+        page_url = f"https://github.com/{repo}/releases/latest"
+    return Release(version=data.get("tag_name", "").lstrip("v"), page_url=page_url, assets=assets, digests=digests)
 
 
 def _is_newer(latest: str, current: str) -> bool:
@@ -144,9 +155,12 @@ def download(
     dest: Path,
     on_progress: Optional[Callable[[int, int], None]] = None,
     cancel_event: Optional[threading.Event] = None,
+    sha256: Optional[str] = None,
 ) -> Path:
-    """Download url to dest, calling on_progress(done_bytes, total_bytes) as it goes."""
+    """Download url to dest, calling on_progress(done_bytes, total_bytes) as it goes. With
+    sha256, the file is only kept if its checksum matches."""
     partial = dest.with_name(dest.name + ".part")
+    checksum = hashlib.sha256()
     try:
         with urlopen(url, timeout=30) as response, open(partial, "wb") as out:
             total = int(response.headers.get("Content-Length") or 0)
@@ -155,11 +169,14 @@ def download(
                 if cancel_event is not None and cancel_event.is_set():
                     raise UpdateCancelled()
                 out.write(chunk)
+                checksum.update(chunk)
                 done += len(chunk)
                 if on_progress:
                     on_progress(done, total)
         if total and done != total:
             raise UpdateError("The download stopped before it finished. Try again.")
+        if sha256 is not None and checksum.hexdigest() != sha256.lower():
+            raise UpdateError("The downloaded update didn't match the release, so nothing was changed.")
         partial.replace(dest)
         return dest
     finally:

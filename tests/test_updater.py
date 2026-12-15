@@ -115,3 +115,37 @@ def test_download_reports_progress_and_can_be_cancelled(tmp_path):
         updater.download(source.as_uri(), tmp_path / "cancelled.bin", cancel_event=cancel)
     assert not (tmp_path / "cancelled.bin").exists()
     assert not (tmp_path / "cancelled.bin.part").exists()
+
+
+def test_only_this_repositorys_checksummed_files_are_used():
+    data = {
+        "tag_name": "v1.2.0",
+        "html_url": "https://evil.example/page",
+        "assets": [
+            {"name": "GetClip.exe", "digest": "sha256:ABC",
+             "browser_download_url": "https://github.com/GZPavlov23/getclip/releases/download/v1.2.0/GetClip.exe"},
+            {"name": "GetClip-Setup.exe", "digest": "sha256:def",
+             "browser_download_url": "https://evil.example/GetClip-Setup.exe"},
+            {"name": "GetClip-mac-intel.zip",
+             "browser_download_url": "https://github.com/GZPavlov23/getclip/releases/download/v1.2.0/GetClip-mac-intel.zip"},
+            {"name": "GetClip-mac-apple-silicon.zip", "digest": "sha256:123",
+             "browser_download_url": "https://github.com/someone-else/getclip/releases/download/v1.2.0/x.zip"},
+        ],
+    }
+    release = updater.release_from_api(data, "GZPavlov23/getclip")
+    assert release.version == "1.2.0"
+    assert list(release.assets) == ["GetClip.exe"]
+    assert release.digests == {"GetClip.exe": "abc"}
+    assert release.page_url == "https://github.com/GZPavlov23/getclip/releases/latest"
+
+
+def test_a_download_that_does_not_match_its_checksum_is_thrown_away(tmp_path):
+    import hashlib
+    source = tmp_path / "update.bin"
+    source.write_bytes(b"the real update")
+    good = hashlib.sha256(b"the real update").hexdigest()
+
+    assert updater.download(source.as_uri(), tmp_path / "ok.bin", sha256=good).read_bytes() == b"the real update"
+    with pytest.raises(updater.UpdateError):
+        updater.download(source.as_uri(), tmp_path / "bad.bin", sha256="0" * 64)
+    assert not (tmp_path / "bad.bin").exists()

@@ -741,6 +741,7 @@ class GetClipApp:
                 on_progress=lambda done, total: self.root.after(
                     0, lambda: self._show_update_progress(release.version, done, total)),
                 cancel_event=self._cancel_event,
+                sha256=release.digests[name],
             )
             self.root.after(0, lambda: self._install_update(release, kind, path))
         except UpdateCancelled:
