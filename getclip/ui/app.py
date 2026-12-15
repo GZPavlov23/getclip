@@ -1,6 +1,8 @@
+import dataclasses
 import datetime
 import os
 import platform
+import queue as queue_module
 import threading
 import tkinter as tk
 from tkinter import filedialog, ttk
@@ -9,15 +11,18 @@ import customtkinter as ctk
 from PIL import Image, ImageTk
 
 from getclip.core.config import APP_NAME, APP_VERSION, DEFAULT_OUTPUT_DIR, resource_path
-from getclip.core.models import DownloadJob, MediaFormat, Quality, QueueItem, QueueStatus
+from getclip.core.models import DownloadJob, MediaFormat, Playlist, Quality, QueueItem, QueueStatus
 from getclip.core.errors import friendly_error
 from getclip.core.settings import (
     load_settings, save_settings, add_recent_folder, add_history_entry, clear_history, save_preferences, save_queue,
 )
 from getclip.core.timecode import format_timestamp, parse_timestamp
-from getclip.core.url_utils import detect_source_type, is_supported_url, SOURCE_HINTS, SUPPORTED_SITES_MESSAGE
+from getclip.core.url_utils import (
+    detect_source_type, is_playlist_url, is_supported_url, SOURCE_HINTS, SUPPORTED_SITES_MESSAGE,
+)
 from getclip.services.downloader import (
-    DownloadCancelledError, describe_progress, fetch_preview, reveal_in_file_manager, run_download, send_notification,
+    DownloadCancelledError, describe_progress, fetch_playlist, fetch_preview, reveal_in_file_manager, run_download,
+    send_notification,
 )
 from getclip.services.updater import check_for_update
 from getclip.ui.thumbnail import load_cached, load_thumbnail, placeholder, rounded, save_cached
@@ -52,6 +57,7 @@ PAGES = ("Download", "Queue", "History", "Settings")
 
 # Preview-card titles that aren't a video's real title, so never used to name a download.
 LOADING_TITLE = "Loading preview…"
+PLAYLIST_HINT = "YouTube playlist detected — you'll pick which videos to download."
 UNSUPPORTED_TITLE = "This site isn't supported"
 PREVIEW_FAILED_TITLE = "Couldn't load this video"
 PLACEHOLDER_TITLES = {LOADING_TITLE, UNSUPPORTED_TITLE, PREVIEW_FAILED_TITLE}
@@ -103,7 +109,11 @@ class GetClipApp:
         self.queue: list[QueueItem] = self._load_saved_queue()
         self._row_images = {}                       # video link -> list-row thumbnail
         self._thumbnails_requested = set()          # links whose thumbnail is being, or was, fetched
-        self._thumbnail_slots = threading.Semaphore(3)  # at most three fetched at once
+        self._thumbnail_jobs = queue_module.Queue()  # (video link, thumbnail link or None), for the workers
+        self._thumbnail_workers_started = False
+        self._thumbnail_refresh_pending = False
+        self._playlist: Playlist | None = None     # the playlist in the link box, once it's listed
+        self._picker = None                         # the "Choose videos" window while it's open
         self._busy = False
 
         self._build_layout()
@@ -224,10 +234,10 @@ class GetClipApp:
             row=row, column=0, sticky="nw", padx=(22, 18), pady=(18, 0),
         )
 
-    def _table(self, parent, columns, headings, widths, displaycolumns=None):
+    def _table(self, parent, columns, headings, widths, displaycolumns=None, stretch_column=None, row=2):
         """A ttk.Treeview inside a card, with a matching scrollbar and an empty-state message."""
-        card = self._card(parent, row=2, pady=(0, 14))
-        parent.grid_rowconfigure(2, weight=1)
+        card = self._card(parent, row=row, pady=(0, 14))
+        parent.grid_rowconfigure(row, weight=1)
         card.grid_columnconfigure(0, weight=1)
         card.grid_rowconfigure(0, weight=1)
 
@@ -242,7 +252,7 @@ class GetClipApp:
             if width is None:
                 continue
             tree.heading(column, text=heading, anchor="w")
-            if column == columns[0]:
+            if column == (stretch_column or columns[0]):
                 # The title column takes whatever room is left; the others keep their width.
                 tree.column(column, width=width, minwidth=120, anchor="w", stretch=True)
             else:
@@ -445,7 +455,7 @@ class GetClipApp:
 
     # ---------- list thumbnails ----------
 
-    def _row_image(self, video_url: str):
+    def _row_image(self, video_url: str, thumbnail_url: str | None = None):
         """The thumbnail for a list row: from the cache if it's there, otherwise a placeholder
         while it's fetched in the background."""
         if not video_url:
@@ -453,7 +463,7 @@ class GetClipApp:
         if video_url not in self._row_images:
             cached = load_cached(video_url)
             if cached is None:
-                self._fetch_row_thumbnail(video_url)
+                self._fetch_row_thumbnail(video_url, thumbnail_url)
                 return self._placeholder_photo()
             self._row_images[video_url] = ImageTk.PhotoImage(rounded(cached, ROW_THUMB, 6))
         return self._row_images[video_url]
@@ -467,22 +477,45 @@ class GetClipApp:
         if video_url in self._thumbnails_requested or not is_supported_url(video_url):
             return
         self._thumbnails_requested.add(video_url)
+        self._thumbnail_jobs.put((video_url, thumbnail_url))
+        if not self._thumbnail_workers_started:
+            self._thumbnail_workers_started = True
+            for _ in range(3):  # three at a time is quick without hammering the site
+                threading.Thread(target=self._thumbnail_worker, daemon=True).start()
 
-        def work():
-            with self._thumbnail_slots:
+    def _thumbnail_worker(self):
+        while True:
+            video_url, thumbnail_url = self._thumbnail_jobs.get()
+            try:
+                # A playlist already gave us the picture's link; a lone video needs a lookup first.
+                source = thumbnail_url or fetch_preview(video_url).thumbnail_url
+                if source:
+                    save_cached(video_url, load_thumbnail(source, (ROW_THUMB[0] * 4, ROW_THUMB[1] * 4)))
+                    self.root.after(0, self._schedule_row_image_refresh)
+            except Exception:
+                pass  # the placeholder stays; nothing else depends on the thumbnail
+
+    def _schedule_row_image_refresh(self):
+        """Thumbnails arrive one by one; update the lists at most a few times a second."""
+        if not self._thumbnail_refresh_pending:
+            self._thumbnail_refresh_pending = True
+            self.root.after(250, self._refresh_row_images)
+
+    def _refresh_row_images(self):
+        self._thumbnail_refresh_pending = False
+        trees = [
+            (self.queue_tree, lambda iid: self.queue[int(iid)].job.url),
+            (self.history_tree, lambda iid: self.history_tree.set(iid, "url")),
+        ]
+        if self._picker is not None:
+            entries = self._picker["playlist"].entries
+            trees.append((self._picker["tree"], lambda iid: entries[int(iid)].url))
+        for tree, url_of in trees:
+            for iid in tree.get_children():
                 try:
-                    source = thumbnail_url or fetch_preview(video_url).thumbnail_url
-                    if source:
-                        save_cached(video_url, load_thumbnail(source, (ROW_THUMB[0] * 4, ROW_THUMB[1] * 4)))
-                        self.root.after(0, self._refresh_lists)
-                except Exception:
-                    pass  # the placeholder stays; nothing else depends on the thumbnail
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _refresh_lists(self):
-        self._refresh_queue_view()
-        self._refresh_history_view(self.history_search.get())
+                    tree.item(iid, image=self._row_image(url_of(iid)))
+                except (IndexError, tk.TclError):
+                    pass  # the row went away while thumbnails were loading
 
     # ---------- history page ----------
 
@@ -495,8 +528,8 @@ class GetClipApp:
         self.history_search.bind("<KeyRelease>", self._on_history_search_changed)
 
         self.history_tree, self.history_empty_label = self._table(
-            page, ("title", "format", "date", "path"), ("Video", "Format", "Downloaded", None),
-            (240, 80, 150, None), displaycolumns=("title", "format", "date"),
+            page, ("title", "format", "date", "path", "url"), ("Video", "Format", "Downloaded", None, None),
+            (240, 80, 150, None, None), displaycolumns=("title", "format", "date"),
         )
         self.history_tree.bind("<Double-1>", self._on_history_row_double_click)
 
@@ -518,7 +551,7 @@ class GetClipApp:
                 continue
             self.history_tree.insert(
                 "", "end", image=self._row_image(entry.get("url", "")),
-                values=(entry["title"], entry["format"], entry["date"], entry.get("path", "")),
+                values=(entry["title"], entry["format"], entry["date"], entry.get("path", ""), entry.get("url", "")),
             )
         message = "No matches." if filter_text else "Nothing downloaded yet."
         self._show_empty(self.history_empty_label, message, not self.history_tree.get_children())
@@ -778,6 +811,7 @@ class GetClipApp:
         self.thumbnail_label.configure(image=None)
         self._thumbnail_image = None
         self._preview_duration = None
+        self._show_playlist_mode(None)
         if self._autofilled_end is not None and self.end_var.get() == self._autofilled_end:
             self.end_var.set("")  # it was the previous video's length
         self._autofilled_end = None
@@ -795,6 +829,8 @@ class GetClipApp:
             self.preview_meta_var.set(SUPPORTED_SITES_MESSAGE)
             return
 
+        if is_playlist_url(url):
+            self.hint_var.set(PLAYLIST_HINT)
         self.preview_title_var.set(LOADING_TITLE)
         self._debounce_id = self.root.after(PREVIEW_DEBOUNCE_MS, lambda: self._start_preview_fetch(url))
 
@@ -803,6 +839,9 @@ class GetClipApp:
         thread.start()
 
     def _fetch_preview_in_background(self, url: str):
+        if is_playlist_url(url):
+            self._fetch_playlist_in_background(url)
+            return
         try:
             preview = fetch_preview(url)
             thumbnail = None
@@ -831,6 +870,64 @@ class GetClipApp:
             self._thumbnail_image = ctk.CTkImage(light_image=thumbnail, dark_image=thumbnail, size=THUMB_SIZE)
             self.thumbnail_label.configure(image=self._thumbnail_image)
 
+    def _fetch_playlist_in_background(self, url: str):
+        try:
+            playlist = fetch_playlist(url)
+            thumbnail = None
+            first = next((e for e in playlist.entries if e.thumbnail_url), None)
+            if first is not None:
+                try:
+                    thumbnail = load_thumbnail(first.thumbnail_url, (THUMB_SIZE[0] * 2, THUMB_SIZE[1] * 2))
+                except Exception:
+                    pass
+            self.root.after(0, lambda: self._show_playlist(url, playlist, thumbnail))
+        except Exception as e:
+            self.root.after(0, lambda err=str(e): self._show_preview_failed(url, err))
+
+    def _show_playlist(self, url: str, playlist: Playlist, thumbnail):
+        if self.url_var.get().strip() != url:
+            return
+        if not playlist.entries:
+            self._show_preview_failed(url, "This playlist is empty, or none of its videos can be watched.")
+            return
+        self.preview_title_var.set(playlist.title)
+        self.preview_meta_var.set(self._playlist_summary(playlist))
+        if thumbnail is not None:
+            self._thumbnail_image = ctk.CTkImage(light_image=thumbnail, dark_image=thumbnail, size=THUMB_SIZE)
+            self.thumbnail_label.configure(image=self._thumbnail_image)
+        self._show_playlist_mode(playlist)
+
+    @staticmethod
+    def _playlist_summary(playlist: Playlist) -> str:
+        count = len(playlist.entries)
+        parts = [f"Playlist · {count} video{'s' if count != 1 else ''}"]
+        if playlist.total_seconds:
+            parts.append(format_timestamp(playlist.total_seconds))
+        text = " · ".join(parts)
+        if playlist.total_count:
+            text += f" (the first {count} of {playlist.total_count})"
+        return text
+
+    def _show_playlist_mode(self, playlist: Playlist | None):
+        """A playlist link turns the two buttons into one that opens the video picker."""
+        self._playlist = playlist
+        if playlist is not None:
+            self.add_queue_btn.grid_remove()
+            self.download_now_btn.grid_configure(padx=0)
+        else:
+            self.add_queue_btn.grid()
+            self.download_now_btn.grid_configure(padx=(0, 10))
+        self._refresh_download_button()
+
+    def _refresh_download_button(self):
+        if self._playlist is not None:
+            # Picking videos only adds them to the queue, so it's fine while something downloads.
+            self.download_now_btn.configure(state="normal", text="Choose videos…", fg_color=ACCENT)
+        elif self._busy:
+            self.download_now_btn.configure(state="disabled", text="Downloading…", fg_color=NAV_ACTIVE)
+        else:
+            self.download_now_btn.configure(state="normal", text="Download", fg_color=ACCENT)
+
     def _show_preview_failed(self, url: str, error: str):
         if self.url_var.get().strip() == url:
             self.preview_title_var.set(PREVIEW_FAILED_TITLE)
@@ -848,6 +945,8 @@ class GetClipApp:
         return f"Duration {m}:{s:02d}"
 
     def _add_to_queue(self):
+        if self._waiting_for_playlist():
+            return
         job = self._build_job_from_inputs()
         if job is None:
             return
@@ -862,11 +961,26 @@ class GetClipApp:
             action=("Show queue", lambda: self._show_page("Queue")),
         )
 
+    def _waiting_for_playlist(self) -> bool:
+        """For a playlist link, open the picker; True means the buttons' usual action shouldn't run."""
+        if self._playlist is not None:
+            self._open_playlist_picker()
+            return True
+        if is_playlist_url(self.url_var.get()):
+            self.show_message("The playlist is still loading", "Its videos will be listed in a moment.")
+            return True
+        return False
+
     def _download_now(self):
+        if self._playlist is not None:
+            self._open_playlist_picker()  # the picker can add to the queue even while something downloads
+            return
         if self._busy:
             self.show_message("A download is already running", "Wait for it to finish, or press Cancel.")
             return
 
+        if self._waiting_for_playlist():
+            return
         job = self._build_job_from_inputs()
         if job is None:
             return
@@ -874,6 +988,164 @@ class GetClipApp:
         label = self._current_label(job)
         self.url_var.set("")
         self._start_single_download(job, label)
+
+    # ---------- playlist picker ----------
+
+    def _open_playlist_picker(self):
+        if self._picker is not None:
+            self._picker["window"].lift()
+            return
+        playlist = self._playlist
+        # The picked videos use the options on the Download page; check them now, so a problem
+        # (like a missing folder) shows before any picking. Trimming is per video, so it's off here.
+        base_job = self._build_job_from_inputs(allow_trim=False)
+        if base_job is None:
+            return
+
+        window = ctk.CTkToplevel(self.root)
+        window.title("Choose videos")
+        window.configure(fg_color=WINDOW_BG)
+        window.geometry("760x600")
+        window.minsize(600, 440)
+        window.transient(self.root)
+
+        body = ctk.CTkFrame(window, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=26, pady=(22, 20))
+        body.grid_columnconfigure(0, weight=1)
+
+        header = ctk.CTkFrame(body, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 14))
+        ctk.CTkLabel(
+            header, text=playlist.title, font=self.font_heading, text_color=TEXT, anchor="w",
+        ).pack(anchor="w")
+        ctk.CTkLabel(
+            header, text=f"{self._playlist_summary(playlist)}. Click a video to leave it out.",
+            font=self.font_body, text_color=MUTED, anchor="w",
+        ).pack(anchor="w", pady=(2, 0))
+
+        toolbar = ctk.CTkFrame(body, fg_color="transparent")
+        toolbar.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        count_label = ctk.CTkLabel(toolbar, text="", font=self.font_body, text_color=MUTED)
+        count_label.pack(side="right")
+
+        tree, _ = self._table(
+            body, ("check", "title", "length"), ("", "Video", "Length"), (34, 240, 80),
+            stretch_column="title", row=2,
+        )
+        tree.configure(selectmode="none")
+        i = 1 if ctk.get_appearance_mode() == "Dark" else 0
+        tree.tag_configure("unchecked", foreground=MUTED[i])
+
+        checked = set(range(len(playlist.entries)))
+
+        def draw_row(index):
+            entry = playlist.entries[index]
+            is_checked = index in checked
+            tree.item(
+                str(index),
+                values=("✓" if is_checked else "", entry.title,
+                        format_timestamp(entry.duration_seconds) if entry.duration_seconds else ""),
+                tags=() if is_checked else ("unchecked",),
+            )
+
+        for index, entry in enumerate(playlist.entries):
+            tree.insert("", "end", iid=str(index), image=self._row_image(entry.url, entry.thumbnail_url))
+            draw_row(index)
+
+        footer = ctk.CTkFrame(body, fg_color="transparent")
+        footer.grid(row=3, column=0, sticky="ew")
+        footer.grid_columnconfigure(0, weight=1)
+        note = f"Saved as {base_job.media_format.value.upper()}"
+        if base_job.media_format == MediaFormat.MP4:
+            note += f" ({base_job.quality.value})"
+        folder = base_job.output_dir
+        home = os.path.expanduser("~")
+        if folder.startswith(home + os.sep):
+            folder = "~" + folder[len(home):]
+        note += f" in {folder}"
+        if self.trim_var.get():
+            note += ". Trimming is left off for playlists"
+        ctk.CTkLabel(
+            footer, text=note + ".", font=self.font_small, text_color=MUTED, anchor="w",
+            wraplength=300, justify="left",
+        ).grid(row=0, column=0, sticky="w", padx=(0, 12))
+
+        def close():
+            self._picker = None
+            window.destroy()
+
+        def confirm(start_now: bool):
+            job = self._build_job_from_inputs(allow_trim=False)  # the options may have changed meanwhile
+            if job is None:
+                return
+            chosen = [playlist.entries[i] for i in sorted(checked)]
+            close()
+            self._add_playlist_entries(job, chosen, start_now)
+
+        self._secondary_button(footer, "Cancel", close, width=90).grid(row=0, column=1, padx=(0, 8))
+        add_btn = self._secondary_button(footer, "Add to queue", lambda: confirm(False), width=130)
+        add_btn.grid(row=0, column=2, padx=(0, 8))
+        download_btn = self._primary_button(footer, "", lambda: confirm(True), width=160)
+        download_btn.grid(row=0, column=3)
+
+        def update_counts():
+            n = len(checked)
+            count_label.configure(text=f"{n} of {len(playlist.entries)} selected")
+            download_btn.configure(text=f"Download {n}" if n else "Download")
+            state = "normal" if n else "disabled"
+            add_btn.configure(state=state)
+            download_btn.configure(state=state, fg_color=ACCENT if n else NAV_ACTIVE)
+
+        def set_all(value: bool):
+            checked.clear()
+            if value:
+                checked.update(range(len(playlist.entries)))
+            for index in range(len(playlist.entries)):
+                draw_row(index)
+            update_counts()
+
+        def toggle(event):
+            row = tree.identify_row(event.y)
+            if row:
+                checked.symmetric_difference_update({int(row)})
+                draw_row(int(row))
+                update_counts()
+            return "break"
+
+        self._secondary_button(toolbar, "Select all", lambda: set_all(True), width=100).pack(side="left", padx=(0, 8))
+        self._secondary_button(toolbar, "Select none", lambda: set_all(False), width=110).pack(side="left")
+        tree.bind("<Button-1>", toggle)
+        update_counts()
+
+        window.protocol("WM_DELETE_WINDOW", close)
+        window.bind("<Escape>", lambda e: close())
+        self._picker = {"window": window, "tree": tree, "playlist": playlist}
+        window.focus_set()
+
+    def _add_playlist_entries(self, base_job: DownloadJob, entries, start_now: bool):
+        for entry in entries:
+            job = dataclasses.replace(base_job, url=entry.url)
+            self.queue.append(QueueItem(job=job, label=self._short_label(entry.title)))
+        self._refresh_queue_view()
+        self.url_var.set("")
+
+        count = len(entries)
+        videos = f"{count} video{'s' if count != 1 else ''}"
+        if start_now and not self._busy:
+            self._show_page("Queue")
+            self._start_queue()
+            return
+        queue_running = any(item.status == QueueStatus.DOWNLOADING for item in self.queue)
+        if queue_running:
+            text = "They'll download after the videos already in line."
+        elif self._busy:
+            text = "Press Start queue once the current download finishes."
+        else:
+            text = "Press Start queue when you're ready."
+        self.show_message(
+            f"Added {videos} to the queue", text, kind="success",
+            action=("Show queue", lambda: self._show_page("Queue")),
+        )
 
     def _start_single_download(self, job: DownloadJob, label: str):
         self.hide_message()
@@ -970,9 +1242,7 @@ class GetClipApp:
         state = "disabled" if busy else "normal"
         # Grey out the blue buttons, so they don't look pressable while a download runs.
         primary_colour = NAV_ACTIVE if busy else ACCENT
-        self.download_now_btn.configure(
-            state=state, text="Downloading…" if busy else "Download", fg_color=primary_colour,
-        )
+        self._refresh_download_button()
         self.start_queue_btn.configure(state=state, fg_color=primary_colour)
         # The queue can't be rearranged while it's being worked through.
         for button in self.queue_edit_buttons:
@@ -987,10 +1257,11 @@ class GetClipApp:
         title = self.preview_title_var.get().strip()
         if title in PLACEHOLDER_TITLES:
             title = ""
-        label = title or job.url
-        if len(label) > 55:
-            label = label[:52] + "..."
-        return label
+        return self._short_label(title or job.url)
+
+    @staticmethod
+    def _short_label(text: str) -> str:
+        return text if len(text) <= 55 else text[:52] + "..."
 
     def _refresh_queue_view(self):
         self.queue_tree.delete(*self.queue_tree.get_children())
@@ -1053,7 +1324,7 @@ class GetClipApp:
         self.queue = [item for item in self.queue if item.status != QueueStatus.DONE]
         self._refresh_queue_view()
 
-    def _build_job_from_inputs(self) -> DownloadJob | None:
+    def _build_job_from_inputs(self, allow_trim: bool = True) -> DownloadJob | None:
         url = self.url_var.get().strip()
         if not url:
             self.show_message("Paste a link first", "Copy a video's link, then click Paste.", kind="error")
@@ -1076,7 +1347,7 @@ class GetClipApp:
 
         start_seconds = None
         end_seconds = None
-        if self.trim_var.get():
+        if allow_trim and self.trim_var.get():
             try:
                 start_seconds = parse_timestamp(self.start_var.get() or "0")
                 end_seconds = parse_timestamp(self.end_var.get())

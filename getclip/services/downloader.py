@@ -10,7 +10,7 @@ from typing import Callable, Optional
 import yt_dlp
 from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
 
-from getclip.core.models import DownloadJob, MediaFormat, VideoPreview
+from getclip.core.models import DownloadJob, MediaFormat, Playlist, PlaylistEntry, VideoPreview
 from getclip.core.url_utils import SUPPORTED_SITES_MESSAGE, is_supported_url
 
 # yt-dlp handles over a thousand sites, adult ones included. Load only the handlers for the
@@ -86,6 +86,62 @@ def fetch_preview(url: str) -> VideoPreview:
         title=info.get("title", "Unknown title"),
         thumbnail_url=_pick_thumbnail_url(info, target_width=200),
         duration_seconds=info.get("duration"),
+    )
+
+
+PLAYLIST_LIMIT = 500  # enough for real playlists; endless "mixes" stop here
+
+
+def fetch_playlist(url: str, limit: int = PLAYLIST_LIMIT) -> Playlist:
+    """List a playlist's videos without downloading anything.
+
+    "Flat" extraction reads only the playlist page, so even a long playlist lists in seconds;
+    each video's formats are looked up later, when it downloads.
+    """
+    _require_supported(url)
+    options = {
+        "allowed_extractors": ALLOWED_EXTRACTORS,
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+        "extract_flat": "in_playlist",
+        "playlistend": limit,
+    }
+
+    with yt_dlp.YoutubeDL(options) as ydl:
+        info = ydl.extract_info(url, download=False)
+
+    return playlist_from_info(info)
+
+
+# Titles YouTube gives videos that are listed but can't be watched.
+_UNAVAILABLE_TITLES = {"[private video]", "[deleted video]", "[unavailable video]"}
+
+
+def playlist_from_info(info: dict) -> Playlist:
+    entries = []
+    for entry in info.get("entries") or []:
+        if not entry:
+            continue
+        title = entry.get("title") or ""
+        url = entry.get("url") or entry.get("webpage_url")
+        if not url and entry.get("id"):
+            url = f"https://www.youtube.com/watch?v={entry['id']}"
+        if not url or title.strip().lower() in _UNAVAILABLE_TITLES:
+            continue
+        duration = entry.get("duration")
+        entries.append(PlaylistEntry(
+            title=title or url,
+            url=url,
+            duration_seconds=int(duration) if duration else None,
+            thumbnail_url=_pick_thumbnail_url(entry, target_width=320),
+        ))
+
+    total = info.get("playlist_count")
+    return Playlist(
+        title=info.get("title") or "Playlist",
+        entries=entries,
+        total_count=total if isinstance(total, int) and total > len(entries) else None,
     )
 
 

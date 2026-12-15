@@ -1,5 +1,5 @@
 from enum import Enum
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 
 class SourceType(Enum):
@@ -64,6 +64,16 @@ def detect_source_type(url: str) -> SourceType:
 
 def is_supported_url(url: str) -> bool:
     return detect_source_type(url) != SourceType.UNKNOWN
+
+
+def is_playlist_url(url: str) -> bool:
+    """A YouTube playlist page (youtube.com/playlist?list=...). A video link that also has a
+    list= in it still means that one video, which is what people expect when they copy it."""
+    url = url.strip()
+    if not _host_matches(_host_of(url), YOUTUBE_HOSTS):
+        return False
+    parsed = urlparse(url if "://" in url else "https://" + url)
+    return parsed.path.rstrip("/").lower() == "/playlist" and bool(parse_qs(parsed.query).get("list"))
 
 
 SOURCE_HINTS = {

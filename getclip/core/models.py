@@ -63,6 +63,25 @@ class VideoPreview:
     duration_seconds: Optional[int]
 
 
+@dataclass
+class PlaylistEntry:
+    title: str
+    url: str
+    duration_seconds: Optional[int] = None
+    thumbnail_url: Optional[str] = None
+
+
+@dataclass
+class Playlist:
+    title: str
+    entries: list[PlaylistEntry]
+    total_count: Optional[int] = None  # the playlist's full size, when more than we listed
+
+    @property
+    def total_seconds(self) -> int:
+        return sum(entry.duration_seconds or 0 for entry in self.entries)
+
+
 class QueueStatus(Enum):
     PENDING = "Pending"
     DOWNLOADING = "Downloading"
