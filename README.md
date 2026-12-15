@@ -121,7 +121,7 @@ Delete that file to reset GetClip.
 <details>
 <summary><b>A link that used to work has stopped working.</b></summary>
 
-Video sites change often, and yt-dlp is updated to keep up. Download the [latest GetClip release](https://github.com/GZPavlov23/getclip/releases/latest), or, if you run from source, update with `pip install -U yt-dlp`.
+Video sites change often, and yt-dlp is updated to keep up. GetClip tells you when a new version is out, and **Update now** installs it for you. You can also download the [latest release](https://github.com/GZPavlov23/getclip/releases/latest) yourself, or, if you run from source, update with `pip install -U yt-dlp`.
 </details>
 
 <details>
@@ -135,7 +135,7 @@ Only download videos you have the right to save, such as your own uploads or con
 GetClip has no account, no analytics and no tracking. Your settings and history stay in a file on your computer. The app only connects to:
 
 - the site of the link you paste, to load its preview and download it
-- GitHub, and only when you click **Check for updates**
+- GitHub, to see whether there's a newer GetClip: once when the app opens (you can turn this off in **Settings**) and when you click **Check for updates**. Nothing about you is sent, and an update is only downloaded when you click **Update now**.
 
 ## Run from source
 
@@ -186,7 +186,7 @@ The code is split into three layers. Each layer only uses the layers listed abov
 | Folder | What's in it |
 |---|---|
 | [`getclip/core/`](getclip/core) | Plain data and rules: download options, link detection, trim times, plain-language error messages and the settings file. No downloading or UI. |
-| [`getclip/services/`](getclip/services) | Talking to the outside world: downloading with yt-dlp, notifications, opening Finder or Explorer, and checking GitHub for updates. |
+| [`getclip/services/`](getclip/services) | Talking to the outside world: downloading with yt-dlp, notifications, opening Finder or Explorer, and finding and installing updates from GitHub. |
 | [`getclip/ui/`](getclip/ui) | The CustomTkinter window and thumbnail loading. |
 | [`tests/`](tests) | pytest tests for the core and services layers. |
 | [`installer/`](installer) | The Inno Setup script for the Windows installer. |

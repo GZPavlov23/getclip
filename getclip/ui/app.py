@@ -5,6 +5,7 @@ import platform
 import queue as queue_module
 import threading
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, ttk
 
 import customtkinter as ctk
@@ -24,7 +25,10 @@ from getclip.services.downloader import (
     DownloadCancelledError, describe_progress, fetch_playlist, fetch_preview, reveal_in_file_manager, run_download,
     send_notification,
 )
-from getclip.services.updater import check_for_update
+from getclip.services.updater import (
+    InstallKind, UpdateCancelled, UpdateError, asset_name, check_can_install, cleanup_after_update, download,
+    install, install_kind, is_newer, latest_release, new_work_folder,
+)
 from getclip.ui.thumbnail import load_cached, load_thumbnail, placeholder, rounded, save_cached
 
 PREVIEW_DEBOUNCE_MS = 700
@@ -100,6 +104,8 @@ class GetClipApp:
         self.status_var = tk.StringVar(value="Ready")
         self.dark_mode_var = tk.BooleanVar(value=ctk.get_appearance_mode() == "Dark")
         self.update_status_var = tk.StringVar(value="")
+        self.check_updates_var = tk.BooleanVar(value=prefs.get("check_updates", True))
+        self._available_release = None  # a newer release, once a check has found one
 
         self._debounce_id = None
         self._thumbnail_image = None
@@ -119,6 +125,11 @@ class GetClipApp:
         self._build_layout()
         self._style_tables()
         self.url_var.trace_add("write", self._on_url_changed)
+
+        cleanup_after_update()
+        if self.check_updates_var.get():
+            # A few seconds in, so opening the app isn't slowed down by it.
+            self.root.after(4000, lambda: self._check_for_updates(quiet=True))
 
     def _load_saved_queue(self) -> list[QueueItem]:
         items = []
@@ -188,6 +199,7 @@ class GetClipApp:
 
     def _show_page(self, name: str):
         self.pages[name].tkraise()
+        self.banner.lift()  # a message stays on top of whichever page is showing
         for page_name, button in self.nav_buttons.items():
             button.configure(fg_color=NAV_ACTIVE if page_name == name else "transparent")
 
@@ -602,11 +614,16 @@ class GetClipApp:
         ctk.CTkLabel(about, text=f"{APP_NAME} v{APP_VERSION}", font=self.font_body, text_color=MUTED).pack(
             anchor="w", padx=22,
         )
-        self._secondary_button(about, "Check for updates", self._check_for_updates, width=170).pack(
-            anchor="w", padx=22, pady=(12, 6),
-        )
+        ctk.CTkSwitch(
+            about, text="Check for updates when GetClip opens", variable=self.check_updates_var,
+            command=self._on_check_updates_toggled, font=self.font_body, text_color=TEXT, progress_color=ACCENT,
+        ).pack(anchor="w", padx=22, pady=(14, 0))
+        update_row = ctk.CTkFrame(about, fg_color="transparent")
+        update_row.pack(anchor="w", padx=22, pady=(12, 6))
+        self._secondary_button(update_row, "Check for updates", self._check_for_updates, width=170).pack(side="left")
+        self.update_now_btn = self._primary_button(update_row, "Update now", self._start_update, width=170)
         ctk.CTkLabel(
-            about, textvariable=self.update_status_var, font=self.font_small, text_color=ACCENT,
+            about, textvariable=self.update_status_var, font=self.font_small, text_color=MUTED,
             wraplength=520, justify="left",
         ).pack(anchor="w", padx=22, pady=(0, 16))
 
@@ -641,23 +658,132 @@ class GetClipApp:
         settings["theme"] = "darkly" if dark else "flatly"
         save_settings(settings)
 
-    def _check_for_updates(self):
-        self.update_status_var.set("Checking...")
-        thread = threading.Thread(target=self._check_for_updates_in_background, daemon=True)
+    def _on_check_updates_toggled(self):
+        self._settings["preferences"] = save_preferences(check_updates=self.check_updates_var.get())
+
+    def _check_for_updates(self, quiet: bool = False):
+        """Ask GitHub for the newest release. quiet (the check at start-up) says nothing unless
+        there's an update."""
+        if not quiet:
+            self.update_status_var.set("Checking…")
+        thread = threading.Thread(target=self._check_for_updates_in_background, args=(quiet,), daemon=True)
         thread.start()
 
-    def _check_for_updates_in_background(self):
+    def _check_for_updates_in_background(self, quiet: bool):
         try:
-            is_newer, latest_version, release_url = check_for_update(APP_VERSION)
-            self.root.after(0, lambda: self._show_update_result(is_newer, latest_version, release_url))
+            release = latest_release()
         except Exception:
-            self.root.after(0, lambda: self.update_status_var.set("Couldn't check for updates."))
+            if not quiet:
+                self.root.after(0, lambda: self.update_status_var.set(
+                    "Couldn't reach GitHub. Check your internet connection and try again."))
+            return
+        self.root.after(0, lambda: self._show_update_result(release, quiet))
 
-    def _show_update_result(self, is_newer: bool, latest_version: str, release_url: str):
-        if is_newer:
-            self.update_status_var.set(f"New version available: v{latest_version} — {release_url}")
-        else:
-            self.update_status_var.set("You're up to date.")
+    def _show_update_result(self, release, quiet: bool):
+        if not is_newer(release.version, APP_VERSION):
+            self._available_release = None
+            self.update_now_btn.pack_forget()
+            self.update_status_var.set(f"You're up to date: v{APP_VERSION} is the newest version.")
+            return
+
+        self._available_release = release
+        self.update_status_var.set(f"GetClip v{release.version} is available. You have v{APP_VERSION}.")
+        self.update_now_btn.configure(text=f"Update to v{release.version}")
+        self.update_now_btn.pack(side="left", padx=(10, 0))
+        if quiet and self._busy:
+            return  # don't cover a running download's messages; Settings shows it
+        self.show_message(
+            f"GetClip v{release.version} is available",
+            "Updating takes about a minute. GetClip closes and opens again by itself.",
+            action=("Update now", self._start_update), timeout_ms=0,
+        )
+
+    def _start_update(self):
+        release = self._available_release
+        if release is None:
+            return
+        if self._busy:
+            self.show_message("Finish the download first", "GetClip can update once nothing is downloading.")
+            return
+
+        kind = install_kind()
+        if kind == InstallKind.SOURCE:
+            self.show_message(
+                "Update with git", "You're running GetClip from its source code, so get the new version with git pull.",
+            )
+            return
+        name = asset_name(kind)
+        open_page = ("Open download page", lambda: webbrowser.open(release.page_url))
+        if name not in release.assets:
+            webbrowser.open(release.page_url)
+            self.show_message("Download it from GitHub", "The new version's page is open in your browser.")
+            return
+        try:
+            check_can_install(kind)
+        except UpdateError as e:
+            self.show_message("GetClip can't update itself here", str(e), kind="error", action=open_page)
+            return
+
+        self.hide_message()
+        self._cancel_event = threading.Event()
+        self._set_busy(True)
+        self._set_result_links_visible(False)
+        self.progress.set(0)
+        self.progress.grid()
+        self.status_var.set(f"Downloading GetClip v{release.version}…")
+        thread = threading.Thread(target=self._run_update, args=(release, kind, name), daemon=True)
+        thread.start()
+
+    def _run_update(self, release, kind: InstallKind, name: str):
+        try:
+            path = download(
+                release.assets[name], new_work_folder() / name,
+                on_progress=lambda done, total: self.root.after(
+                    0, lambda: self._show_update_progress(release.version, done, total)),
+                cancel_event=self._cancel_event,
+            )
+            self.root.after(0, lambda: self._install_update(release, kind, path))
+        except UpdateCancelled:
+            self.root.after(0, self._on_update_cancelled)
+        except Exception as e:
+            self.root.after(0, lambda err=e: self._on_update_failed(release, err))
+
+    def _show_update_progress(self, version: str, done: int, total: int):
+        if total:
+            self.progress.set(done / total)
+            self.status_var.set(
+                f"Downloading GetClip v{version}… {done * 100 // total}% of {total / 1_000_000:.0f} MB")
+
+    def _install_update(self, release, kind: InstallKind, path):
+        self.cancel_btn.grid_remove()  # past the point where stopping helps
+        self.status_var.set("Installing the update…")
+        self.show_message("Installing the update", "GetClip will close and open again in a moment.", timeout_ms=0)
+
+        def finish():
+            try:
+                install(kind, path)
+            except Exception as e:
+                self._on_update_failed(release, e)
+                return
+            self.root.destroy()
+
+        self.root.after(1200, finish)  # long enough to read the message
+
+    def _on_update_failed(self, release, error: Exception):
+        self.progress.grid_remove()
+        self._set_busy(False)
+        self.status_var.set("The update didn't finish")
+        text = str(error) if isinstance(error, UpdateError) else (
+            "Check your internet connection and try again, or download it yourself.")
+        self.show_message(
+            "The update didn't finish", text, kind="error",
+            action=("Open download page", lambda: webbrowser.open(release.page_url)),
+        )
+
+    def _on_update_cancelled(self):
+        self.progress.grid_remove()
+        self._set_busy(False)
+        self.status_var.set("Update cancelled")
 
     # ---------- in-window messages ----------
 
