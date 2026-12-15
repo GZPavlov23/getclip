@@ -6,7 +6,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 import customtkinter as ctk
-from PIL import Image
+from PIL import Image, ImageTk
 
 from getclip.core.config import APP_NAME, APP_VERSION, DEFAULT_OUTPUT_DIR, resource_path
 from getclip.core.models import DownloadJob, MediaFormat, Quality, QueueItem, QueueStatus
@@ -20,10 +20,11 @@ from getclip.services.downloader import (
     DownloadCancelledError, describe_progress, fetch_preview, reveal_in_file_manager, run_download, send_notification,
 )
 from getclip.services.updater import check_for_update
-from getclip.ui.thumbnail import load_thumbnail
+from getclip.ui.thumbnail import load_cached, load_thumbnail, placeholder, rounded, save_cached
 
 PREVIEW_DEBOUNCE_MS = 700
 THUMB_SIZE = (176, 99)  # 16:9, shown at this size; loaded at 2x for sharp HiDPI screens
+ROW_THUMB = (80, 45)    # thumbnails in the Queue and History lists
 
 REVEAL_LABEL = {
     "Darwin": "Show in Finder",
@@ -100,6 +101,9 @@ class GetClipApp:
         self._autofilled_end = None     # the end time GetClip filled in, so it can be cleared again
         self._cancel_event = None       # set to stop the running download or queue
         self.queue: list[QueueItem] = self._load_saved_queue()
+        self._row_images = {}                       # video link -> list-row thumbnail
+        self._thumbnails_requested = set()          # links whose thumbnail is being, or was, fetched
+        self._thumbnail_slots = threading.Semaphore(3)  # at most three fetched at once
         self._busy = False
 
         self._build_layout()
@@ -229,13 +233,20 @@ class GetClipApp:
 
         tree = ttk.Treeview(
             card, columns=columns, displaycolumns=displaycolumns or columns,
-            show="headings", style="GetClip.Treeview",
+            show="tree headings", style="GetClip.Treeview",
         )
+        # The tree column (#0) holds each row's thumbnail.
+        tree.column("#0", width=ROW_THUMB[0] + 18, minwidth=ROW_THUMB[0] + 18, stretch=False)
+        tree.heading("#0", text="")
         for column, heading, width in zip(columns, headings, widths):
             if width is None:
                 continue
             tree.heading(column, text=heading, anchor="w")
-            tree.column(column, width=width, anchor="w", stretch=(column == columns[0]))
+            if column == columns[0]:
+                # The title column takes whatever room is left; the others keep their width.
+                tree.column(column, width=width, minwidth=120, anchor="w", stretch=True)
+            else:
+                tree.column(column, width=width, minwidth=width, anchor="w", stretch=False)
         tree.grid(row=0, column=0, sticky="nsew", padx=(12, 0), pady=10)
 
         scrollbar = ctk.CTkScrollbar(card, command=tree.yview)
@@ -261,7 +272,7 @@ class GetClipApp:
         style.layout("GetClip.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
         style.configure(
             "GetClip.Treeview", background=CARD_BG[i], fieldbackground=CARD_BG[i],
-            foreground=TEXT[i], rowheight=34, borderwidth=0, font=("", 13),
+            foreground=TEXT[i], rowheight=ROW_THUMB[1] + 14, borderwidth=0, font=("", 13), indent=0,
         )
         style.map(
             "GetClip.Treeview",
@@ -424,13 +435,54 @@ class GetClipApp:
             self.queue_edit_buttons.append(button)
 
         self.queue_tree, self.queue_empty_label = self._table(
-            page, ("label", "format", "status"), ("Video", "Format", "Status"), (420, 90, 130),
+            page, ("label", "format", "status"), ("Video", "Format", "Status"), (240, 80, 120),
         )
         self.queue_tree.configure(selectmode="browse")
         self.queue_tree.bind("<<TreeviewSelect>>", self._on_queue_selection)
         self.start_queue_btn = self._primary_button(page, "Start queue", self._start_queue, height=44)
         self.start_queue_btn.grid(row=3, column=0, sticky="ew")
         self._refresh_queue_view()
+
+    # ---------- list thumbnails ----------
+
+    def _row_image(self, video_url: str):
+        """The thumbnail for a list row: from the cache if it's there, otherwise a placeholder
+        while it's fetched in the background."""
+        if not video_url:
+            return self._placeholder_photo()
+        if video_url not in self._row_images:
+            cached = load_cached(video_url)
+            if cached is None:
+                self._fetch_row_thumbnail(video_url)
+                return self._placeholder_photo()
+            self._row_images[video_url] = ImageTk.PhotoImage(rounded(cached, ROW_THUMB, 6))
+        return self._row_images[video_url]
+
+    def _placeholder_photo(self):
+        if "" not in self._row_images:
+            self._row_images[""] = ImageTk.PhotoImage(placeholder(ROW_THUMB, 6))
+        return self._row_images[""]
+
+    def _fetch_row_thumbnail(self, video_url: str, thumbnail_url: str | None = None):
+        if video_url in self._thumbnails_requested or not is_supported_url(video_url):
+            return
+        self._thumbnails_requested.add(video_url)
+
+        def work():
+            with self._thumbnail_slots:
+                try:
+                    source = thumbnail_url or fetch_preview(video_url).thumbnail_url
+                    if source:
+                        save_cached(video_url, load_thumbnail(source, (ROW_THUMB[0] * 4, ROW_THUMB[1] * 4)))
+                        self.root.after(0, self._refresh_lists)
+                except Exception:
+                    pass  # the placeholder stays; nothing else depends on the thumbnail
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _refresh_lists(self):
+        self._refresh_queue_view()
+        self._refresh_history_view(self.history_search.get())
 
     # ---------- history page ----------
 
@@ -444,7 +496,7 @@ class GetClipApp:
 
         self.history_tree, self.history_empty_label = self._table(
             page, ("title", "format", "date", "path"), ("Video", "Format", "Downloaded", None),
-            (400, 90, 160, None), displaycolumns=("title", "format", "date"),
+            (240, 80, 150, None), displaycolumns=("title", "format", "date"),
         )
         self.history_tree.bind("<Double-1>", self._on_history_row_double_click)
 
@@ -465,7 +517,7 @@ class GetClipApp:
             if filter_text and filter_text not in entry["title"].lower():
                 continue
             self.history_tree.insert(
-                "", "end",
+                "", "end", image=self._row_image(entry.get("url", "")),
                 values=(entry["title"], entry["format"], entry["date"], entry.get("path", "")),
             )
         message = "No matches." if filter_text else "Nothing downloaded yet."
@@ -757,6 +809,7 @@ class GetClipApp:
             if preview.thumbnail_url:
                 try:
                     thumbnail = load_thumbnail(preview.thumbnail_url, (THUMB_SIZE[0] * 2, THUMB_SIZE[1] * 2))
+                    save_cached(url, thumbnail)
                 except Exception:
                     pass  # a missing thumbnail shouldn't hide the title
             meta = self._format_duration(preview.duration_seconds)
@@ -878,6 +931,7 @@ class GetClipApp:
             "format": job.media_format.value.upper(),
             "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "path": path,
+            "url": job.url,
         })
         self._refresh_history_view(self.history_search.get())
 
@@ -942,7 +996,7 @@ class GetClipApp:
         self.queue_tree.delete(*self.queue_tree.get_children())
         for index, item in enumerate(self.queue):
             self.queue_tree.insert(
-                "", "end", iid=str(index),
+                "", "end", iid=str(index), image=self._row_image(item.job.url),
                 values=(item.label, item.job.media_format.value.upper(), item.status.value),
                 tags=(item.status.name.lower(),),
             )
@@ -1129,6 +1183,7 @@ class GetClipApp:
             "format": item.job.media_format.value.upper(),
             "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "path": path,
+            "url": item.job.url,
         })
         self._refresh_history_view(self.history_search.get())
 
