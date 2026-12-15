@@ -7,7 +7,11 @@ A simple desktop app for downloading YouTube, TikTok, Instagram, and Twitch clip
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)
 ![Latest Release](https://img.shields.io/github/v/release/GZPavlov23/getclip)
 
-![GetClip screenshot](assets/screenshot1.png)
+![GetClip's Download page in dark mode](assets/screenshot1.png)
+
+| Light mode | Queue | History |
+|---|---|---|
+| ![Download page in light mode](assets/screenshot-light.png) | ![Queue page](assets/screenshot-queue.png) | ![History page](assets/screenshot-history.png) |
 
 ## Download
 
@@ -22,14 +26,14 @@ On Windows, download `GetClip.exe` from the [Releases page](https://github.com/G
 - **YouTube, TikTok, Instagram, and Twitch clips/VODs** — auto-detected from the pasted URL, with a contextual hint (e.g. trimming recommended for long VODs)
 - **Live preview** — see the title, thumbnail, and duration before committing to a download
 - **MP4 or MP3** output, with quality options for video
-- **Timestamp trimming** — grab just the section you need, using precise H:M:S spinners
+- **Timestamp trimming** — grab just the section you need by typing start and end times like `1:30` or `1:02:03`
 - **Custom filename templates** — save files as `{date}_{title}`, `{channel}_{title}`, or any combination
 - **Recent folders** — quickly switch between your last few used save locations
 - **Batch queue** — add several videos and download them one after another
 - **Download history** — a searchable log of everything you've downloaded, with double-click to reveal in Finder/Explorer
 - **Native notifications** — get notified when a download or queue finishes
 - **Dark/light theme toggle**
-- **Update checker** — see if a newer version is available, right from the Settings tab
+- **Update checker** — see if a newer version is available, right from the Settings page
 
 ## Running from source
 

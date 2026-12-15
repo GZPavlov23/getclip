@@ -2,58 +2,83 @@ import datetime
 import os
 import platform
 import threading
-from tkinter import filedialog
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
 
-import ttkbootstrap as tb
-from ttkbootstrap.constants import *
+import customtkinter as ctk
+from PIL import Image
 
 from getclip.core.config import APP_NAME, APP_VERSION, DEFAULT_OUTPUT_DIR, resource_path
 from getclip.core.models import DownloadJob, MediaFormat, Quality, QueueItem, QueueStatus
 from getclip.core.settings import load_settings, save_settings, add_recent_folder, add_history_entry, clear_history
+from getclip.core.timecode import parse_timestamp
 from getclip.core.url_utils import detect_source_type, SOURCE_HINTS
 from getclip.services.downloader import run_download, fetch_preview, reveal_in_file_manager, send_notification
 from getclip.services.updater import check_for_update
 from getclip.ui.thumbnail import load_thumbnail
 
 PREVIEW_DEBOUNCE_MS = 700
+THUMB_SIZE = (176, 99)  # 16:9, shown at this size; loaded at 2x for sharp HiDPI screens
 
 REVEAL_LABEL = {
     "Darwin": "Show in Finder",
     "Windows": "Show in Explorer",
 }.get(platform.system(), "Show in Files")
 
+# Colours as (light mode, dark mode) pairs, the form CustomTkinter takes.
+WINDOW_BG = ("#F2F2F5", "#18181B")
+SIDEBAR_BG = ("#E7E7EC", "#111113")
+CARD_BG = ("#FFFFFF", "#222226")
+CARD_BORDER = ("#DCDCE2", "#2F2F35")
+FIELD_BG = ("#F6F6F9", "#1A1A1E")
+NAV_ACTIVE = ("#D6D6DD", "#2A2A30")
+NAV_HOVER = ("#DEDEE4", "#1F1F24")
+SEGMENT_BG = ("#E4E4EA", "#18181B")
+SEGMENT_SELECTED = ("#FFFFFF", "#3F3F46")
+TEXT = ("#18181B", "#F4F4F5")
+MUTED = ("#60606A", "#A1A1AA")
+ACCENT = ("#2563EB", "#3B82F6")
+ACCENT_HOVER = ("#1D4ED8", "#2563EB")
+SUCCESS = ("#15803D", "#4ADE80")
+DANGER = ("#DC2626", "#F87171")
+
+PAGES = ("Download", "Queue", "History", "Settings")
+
 
 class GetClipApp:
-    def __init__(self, root: tb.Window):
+    def __init__(self, root: ctk.CTk):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("820x860")
-        self.root.minsize(780, 820)
+        self.root.geometry("960x780")
+        self.root.minsize(880, 740)
+        self.root.configure(fg_color=WINDOW_BG)
 
         self._settings = load_settings()
 
-        self.url_var = tb.StringVar()
-        self.hint_var = tb.StringVar(value="")
+        self.font_brand = ctk.CTkFont(size=19, weight="bold")
+        self.font_title = ctk.CTkFont(size=26, weight="bold")
+        self.font_heading = ctk.CTkFont(size=15, weight="bold")
+        self.font_body = ctk.CTkFont(size=14)
+        self.font_label = ctk.CTkFont(size=13, weight="bold")
+        self.font_small = ctk.CTkFont(size=12)
+
+        self.url_var = tk.StringVar()
+        self.hint_var = tk.StringVar(value="")
         self._last_downloaded_path = None
-        self.preview_title_var = tb.StringVar(value="")
-        self.preview_meta_var = tb.StringVar(value="")
-        self.format_var = tb.StringVar(value=MediaFormat.MP4.value)
-        self.quality_var = tb.StringVar(value=Quality.BEST.value)
-        self.trim_var = tb.BooleanVar(value=False)
-        self.start_h = tb.IntVar(value=0)
-        self.start_m = tb.IntVar(value=0)
-        self.start_s = tb.IntVar(value=0)
-        self.end_h = tb.IntVar(value=0)
-        self.end_m = tb.IntVar(value=0)
-        self.end_s = tb.IntVar(value=0)
+        self.preview_title_var = tk.StringVar(value="")
+        self.preview_meta_var = tk.StringVar(value="")
+        self.format_var = tk.StringVar(value=MediaFormat.MP4.value)
+        self.quality_var = tk.StringVar(value=Quality.BEST.value)
+        self.trim_var = tk.BooleanVar(value=False)
+        self.start_var = tk.StringVar(value="0:00")
+        self.end_var = tk.StringVar(value="")
 
         initial_folder = self._settings["recent_folders"][0] if self._settings["recent_folders"] else DEFAULT_OUTPUT_DIR
-        self.output_dir_var = tb.StringVar(value=initial_folder)
-        self.filename_template_var = tb.StringVar(value="{title}")
-        self.status_var = tb.StringVar(value="Idle")
-        self.dark_mode_var = tb.BooleanVar(value=self._settings.get("theme", "darkly") != "flatly")
-        self.update_status_var = tb.StringVar(value="")
-        self.history_search_var = tb.StringVar()
+        self.output_dir_var = tk.StringVar(value=initial_folder)
+        self.filename_template_var = tk.StringVar(value="{title}")
+        self.status_var = tk.StringVar(value="Ready")
+        self.dark_mode_var = tk.BooleanVar(value=ctk.get_appearance_mode() == "Dark")
+        self.update_status_var = tk.StringVar(value="")
 
         self._debounce_id = None
         self._thumbnail_image = None
@@ -61,199 +86,321 @@ class GetClipApp:
         self._busy = False
 
         self._build_layout()
+        self._style_tables()
         self.url_var.trace_add("write", self._on_url_changed)
-        self.history_search_var.trace_add("write", self._on_history_search_changed)
+
+    # ---------- layout ----------
 
     def _build_layout(self):
-        header = tb.Frame(self.root, padding=(24, 20, 24, 10))
-        header.pack(fill=X)
-        tb.Label(header, text="GetClip", font=("", 22, "bold")).pack(anchor=W)
-        tb.Label(
-            header, text="Download YouTube & Twitch clips, fast.", bootstyle=SECONDARY,
-        ).pack(anchor=W)
+        self.root.grid_columnconfigure(1, weight=1)
+        self.root.grid_rowconfigure(0, weight=1)
 
-        self._build_footer()
+        self._build_sidebar()
 
-        notebook = tb.Notebook(self.root, padding=(24, 10, 24, 10))
-        notebook.pack(fill=BOTH, expand=YES)
+        content = ctk.CTkFrame(self.root, fg_color="transparent", corner_radius=0)
+        content.grid(row=0, column=1, sticky="nsew")
+        content.grid_columnconfigure(0, weight=1)
+        content.grid_rowconfigure(0, weight=1)
 
-        download_tab = tb.Frame(notebook)
-        queue_tab = tb.Frame(notebook)
-        history_tab = tb.Frame(notebook)
-        settings_tab = tb.Frame(notebook)
+        builders = {
+            "Download": self._build_download_page,
+            "Queue": self._build_queue_page,
+            "History": self._build_history_page,
+            "Settings": self._build_settings_page,
+        }
+        self.pages = {}
+        for name in PAGES:
+            page = ctk.CTkFrame(content, fg_color="transparent", corner_radius=0)
+            page.grid(row=0, column=0, sticky="nsew", padx=36, pady=(32, 0))
+            page.grid_columnconfigure(0, weight=1)
+            builders[name](page)
+            self.pages[name] = page
 
-        notebook.add(download_tab, text="Download")
-        notebook.add(queue_tab, text="Queue")
-        notebook.add(history_tab, text="History")
-        notebook.add(settings_tab, text="Settings")
+        self._build_status_bar(content)
+        self._show_page("Download")
 
-        download_tab.columnconfigure(0, weight=1)
-        download_tab.columnconfigure(1, weight=1)
+    def _build_sidebar(self):
+        sidebar = ctk.CTkFrame(self.root, width=210, corner_radius=0, fg_color=SIDEBAR_BG)
+        sidebar.grid(row=0, column=0, sticky="nsw")
+        sidebar.pack_propagate(False)
 
-        self._build_preview_card(download_tab)
-        self._build_source_card(download_tab)
-        self._build_trim_card(download_tab)
+        brand = ctk.CTkFrame(sidebar, fg_color="transparent")
+        brand.pack(fill="x", padx=20, pady=(28, 28))
+        icon = Image.open(resource_path("assets/icon.png"))
+        self._brand_icon = ctk.CTkImage(light_image=icon, dark_image=icon, size=(30, 30))
+        ctk.CTkLabel(brand, text="", image=self._brand_icon).pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(brand, text=APP_NAME, font=self.font_brand, text_color=TEXT).pack(side="left")
 
-        self._build_queue_tab(queue_tab)
-        self._build_history_tab(history_tab)
-        self._build_settings_tab(settings_tab)
+        self.nav_buttons = {}
+        for name in PAGES:
+            button = ctk.CTkButton(
+                sidebar, text=name, anchor="w", height=40, corner_radius=8,
+                fg_color="transparent", hover_color=NAV_HOVER, text_color=TEXT,
+                font=self.font_body, command=lambda n=name: self._show_page(n),
+            )
+            button.pack(fill="x", padx=12, pady=2)
+            self.nav_buttons[name] = button
 
-    # ---------- shared row helper ----------
+        ctk.CTkLabel(
+            sidebar, text=f"v{APP_VERSION}", font=self.font_small, text_color=MUTED,
+        ).pack(side="bottom", anchor="w", padx=24, pady=20)
 
-    def _row(self, parent, row, label_text, field):
-        tb.Label(parent, text=label_text).grid(row=row, column=0, sticky=W, padx=(0, 14), pady=6)
-        field.grid(row=row, column=1, sticky=EW, pady=6)
-        parent.columnconfigure(1, weight=1)
+    def _show_page(self, name: str):
+        self.pages[name].tkraise()
+        for page_name, button in self.nav_buttons.items():
+            button.configure(fg_color=NAV_ACTIVE if page_name == name else "transparent")
 
-    # ---------- download tab: preview card ----------
+    # ---------- shared building blocks ----------
 
-    def _build_preview_card(self, parent):
-        card = tb.Labelframe(parent, text="Preview", padding=16, bootstyle=SECONDARY)
-        card.grid(row=0, column=0, columnspan=2, sticky=NSEW, pady=(0, 14))
+    def _page_header(self, parent, title: str, subtitle: str):
+        header = ctk.CTkFrame(parent, fg_color="transparent")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 22))
+        ctk.CTkLabel(header, text=title, font=self.font_title, text_color=TEXT).pack(anchor="w")
+        ctk.CTkLabel(header, text=subtitle, font=self.font_body, text_color=MUTED).pack(anchor="w", pady=(2, 0))
 
-        self.thumbnail_label = tb.Label(card)
-        self.thumbnail_label.pack(side=LEFT, padx=(0, 16))
-
-        text_col = tb.Frame(card)
-        text_col.pack(side=LEFT, anchor=W, fill=X, expand=YES)
-
-        tb.Label(
-            text_col, textvariable=self.preview_title_var, font=("", 12, "bold"),
-            wraplength=420, justify=LEFT,
-        ).pack(anchor=W)
-        tb.Label(
-            text_col, textvariable=self.preview_meta_var, bootstyle=SECONDARY,
-        ).pack(anchor=W, pady=(4, 0))
-        tb.Label(
-            text_col, textvariable=self.hint_var, bootstyle="info",
-        ).pack(anchor=W, pady=(8, 0))
-
-    # ---------- download tab: source card ----------
-
-    def _build_source_card(self, parent):
-        card = tb.Labelframe(parent, text="Source", padding=16, bootstyle=SECONDARY)
-        card.grid(row=1, column=0, sticky=NSEW, padx=(0, 10))
-
-        self._row(card, 0, "URL", tb.Entry(card, textvariable=self.url_var))
-
-        format_row = tb.Frame(card)
-        tb.Radiobutton(
-            format_row, text="MP4", variable=self.format_var,
-            value=MediaFormat.MP4.value, bootstyle="toolbutton",
-        ).pack(side=LEFT, padx=(0, 6))
-        tb.Radiobutton(
-            format_row, text="MP3", variable=self.format_var,
-            value=MediaFormat.MP3.value, bootstyle="toolbutton",
-        ).pack(side=LEFT)
-        self._row(card, 1, "Format", format_row)
-
-        quality_combo = tb.Combobox(
-            card, textvariable=self.quality_var, state="readonly",
-            values=[q.value for q in Quality],
+    def _card(self, parent, **grid_options):
+        card = ctk.CTkFrame(
+            parent, fg_color=CARD_BG, border_color=CARD_BORDER, border_width=1, corner_radius=12,
         )
-        self._row(card, 2, "Quality", quality_combo)
+        card.grid(column=0, sticky="nsew", **grid_options)
+        return card
 
-        self.add_queue_btn = tb.Button(
-            card, text="+ Add to queue instead", bootstyle="link", command=self._add_to_queue,
+    def _entry(self, parent, variable, **options):
+        return ctk.CTkEntry(
+            parent, textvariable=variable, height=38, corner_radius=8, border_width=1,
+            fg_color=FIELD_BG, border_color=CARD_BORDER, text_color=TEXT, font=self.font_body,
+            **options,
         )
-        self.add_queue_btn.grid(row=3, column=0, columnspan=2, sticky=W, pady=(10, 0))
 
-    # ---------- download tab: trim & save card ----------
-
-    def _build_trim_card(self, parent):
-        card = tb.Labelframe(parent, text="Trim & Save", padding=16, bootstyle=SECONDARY)
-        card.grid(row=1, column=1, sticky=NSEW, padx=(10, 0))
-
-        tb.Checkbutton(
-            card, text="Trim to timestamp range", variable=self.trim_var,
-            bootstyle="round-toggle",
-        ).grid(row=0, column=0, columnspan=2, sticky=W, pady=(0, 12))
-
-        self._row(card, 1, "From", self._time_picker(card, self.start_h, self.start_m, self.start_s))
-        self._row(card, 2, "To", self._time_picker(card, self.end_h, self.end_m, self.end_s))
-
-        save_row = tb.Frame(card)
-        self.recent_folders_combo = tb.Combobox(
-            save_row, textvariable=self.output_dir_var,
-            values=self._settings["recent_folders"], width=28,
+    def _secondary_button(self, parent, text, command, text_color=TEXT, **options):
+        options = {"height": 38, "font": self.font_body, **options}
+        return ctk.CTkButton(
+            parent, text=text, command=command, corner_radius=8,
+            fg_color="transparent", hover_color=NAV_HOVER, border_width=1, border_color=CARD_BORDER,
+            text_color=text_color, **options,
         )
-        self.recent_folders_combo.pack(side=LEFT, fill=X, expand=YES, padx=(0, 6))
-        tb.Button(
-            save_row, text="Browse", command=self._choose_output_dir, bootstyle="secondary-outline",
-        ).pack(side=LEFT)
-        self._row(card, 3, "Save to", save_row)
 
-        self._row(card, 4, "Filename", tb.Entry(card, textvariable=self.filename_template_var))
-        tb.Label(
-            card, text="Placeholders: {title}, {channel}, {date}", bootstyle=SECONDARY, font=("", 9),
-        ).grid(row=5, column=0, columnspan=2, sticky=W, pady=(0, 4))
-
-    def _time_picker(self, parent, h_var, m_var, s_var):
-        row = tb.Frame(parent)
-        tb.Spinbox(row, from_=0, to=99, textvariable=h_var, width=3, wrap=True).pack(side=LEFT)
-        tb.Label(row, text=":").pack(side=LEFT, padx=4)
-        tb.Spinbox(row, from_=0, to=59, textvariable=m_var, width=3, wrap=True).pack(side=LEFT)
-        tb.Label(row, text=":").pack(side=LEFT, padx=4)
-        tb.Spinbox(row, from_=0, to=59, textvariable=s_var, width=3, wrap=True).pack(side=LEFT)
-        return row
-
-    # ---------- queue tab ----------
-
-    def _build_queue_tab(self, parent):
-        parent.rowconfigure(0, weight=1)
-        parent.columnconfigure(0, weight=1)
-
-        self.queue_tree = tb.Treeview(
-            parent, columns=("label", "format", "status"), show="headings",
+    def _primary_button(self, parent, text, command, **options):
+        options = {"height": 38, "font": self.font_label, **options}
+        return ctk.CTkButton(
+            parent, text=text, command=command, corner_radius=8,
+            fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#FFFFFF", **options,
         )
-        self.queue_tree.heading("label", text="Video")
-        self.queue_tree.heading("format", text="Format")
-        self.queue_tree.heading("status", text="Status")
-        self.queue_tree.column("label", width=420)
-        self.queue_tree.column("format", width=80, anchor=CENTER)
-        self.queue_tree.column("status", width=120, anchor=CENTER)
-        self.queue_tree.grid(row=0, column=0, sticky=NSEW, pady=(0, 12))
 
-        self.queue_tree.tag_configure("downloading", foreground="#3ba7e0")
-        self.queue_tree.tag_configure("done", foreground="#4cbb6c")
-        self.queue_tree.tag_configure("failed", foreground="#e0555b")
-
-        self.start_queue_btn = tb.Button(
-            parent, text="Start Queue", bootstyle=SUCCESS, command=self._start_queue,
+    def _field_label(self, parent, text, row):
+        ctk.CTkLabel(parent, text=text, font=self.font_label, text_color=TEXT).grid(
+            row=row, column=0, sticky="nw", padx=(22, 18), pady=(18, 0),
         )
-        self.start_queue_btn.grid(row=1, column=0, sticky=EW, ipady=4)
 
-    # ---------- history tab ----------
+    def _table(self, parent, columns, headings, widths, displaycolumns=None):
+        """A ttk.Treeview inside a card, with a matching scrollbar and an empty-state message."""
+        card = self._card(parent, row=2, pady=(0, 14))
+        parent.grid_rowconfigure(2, weight=1)
+        card.grid_columnconfigure(0, weight=1)
+        card.grid_rowconfigure(0, weight=1)
 
-    def _build_history_tab(self, parent):
-        parent.rowconfigure(1, weight=1)
-        parent.columnconfigure(0, weight=1)
-
-        tb.Entry(
-            parent, textvariable=self.history_search_var,
-        ).grid(row=0, column=0, sticky=EW, pady=(0, 8))
-
-        self.history_tree = tb.Treeview(
-            parent, columns=("title", "format", "date", "path"),
-            displaycolumns=("title", "format", "date"), show="headings",
+        tree = ttk.Treeview(
+            card, columns=columns, displaycolumns=displaycolumns or columns,
+            show="headings", style="GetClip.Treeview",
         )
-        self.history_tree.heading("title", text="Video")
-        self.history_tree.heading("format", text="Format")
-        self.history_tree.heading("date", text="Downloaded")
-        self.history_tree.column("title", width=380)
-        self.history_tree.column("format", width=80, anchor=CENTER)
-        self.history_tree.column("date", width=160, anchor=CENTER)
-        self.history_tree.grid(row=1, column=0, sticky=NSEW, pady=(0, 12))
+        for column, heading, width in zip(columns, headings, widths):
+            if width is None:
+                continue
+            tree.heading(column, text=heading, anchor="w")
+            tree.column(column, width=width, anchor="w", stretch=(column == columns[0]))
+        tree.grid(row=0, column=0, sticky="nsew", padx=(12, 0), pady=10)
+
+        scrollbar = ctk.CTkScrollbar(card, command=tree.yview)
+        scrollbar.grid(row=0, column=1, sticky="ns", padx=(0, 6), pady=10)
+        tree.configure(yscrollcommand=scrollbar.set)
+
+        empty_label = ctk.CTkLabel(card, text="", font=self.font_body, text_color=MUTED)
+        return tree, empty_label
+
+    @staticmethod
+    def _show_empty(label, message: str, is_empty: bool):
+        if is_empty:
+            label.configure(text=message)
+            label.place(relx=0.5, rely=0.5, anchor="center")
+        else:
+            label.place_forget()
+
+    def _style_tables(self):
+        """ttk tables don't follow CustomTkinter's light/dark mode on their own, so colour them by hand."""
+        i = 1 if ctk.get_appearance_mode() == "Dark" else 0
+        style = ttk.Style(self.root)
+        style.theme_use("clam")
+        style.layout("GetClip.Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        style.configure(
+            "GetClip.Treeview", background=CARD_BG[i], fieldbackground=CARD_BG[i],
+            foreground=TEXT[i], rowheight=34, borderwidth=0, font=("", 13),
+        )
+        style.map(
+            "GetClip.Treeview",
+            background=[("selected", NAV_ACTIVE[i])], foreground=[("selected", TEXT[i])],
+        )
+        style.configure(
+            "GetClip.Treeview.Heading", background=CARD_BG[i], foreground=MUTED[i],
+            relief="flat", borderwidth=0, font=("", 12, "bold"), padding=(4, 6),
+        )
+        style.map("GetClip.Treeview.Heading", background=[("active", CARD_BG[i])])
+
+        for tree in (self.queue_tree, self.history_tree):
+            tree.tag_configure("downloading", foreground=ACCENT[i])
+            tree.tag_configure("done", foreground=SUCCESS[i])
+            tree.tag_configure("failed", foreground=DANGER[i])
+
+    # ---------- download page ----------
+
+    def _build_download_page(self, page):
+        self._page_header(page, "Download", "Paste a link from YouTube, TikTok, Instagram or Twitch.")
+
+        url_row = ctk.CTkFrame(page, fg_color="transparent")
+        url_row.grid(row=1, column=0, sticky="ew", pady=(0, 14))
+        url_row.grid_columnconfigure(0, weight=1)
+        self.url_entry = ctk.CTkEntry(
+            url_row, textvariable=self.url_var, height=48, corner_radius=10, border_width=1,
+            fg_color=CARD_BG, border_color=CARD_BORDER, text_color=TEXT,
+            font=ctk.CTkFont(size=15),
+        )
+        self.url_entry.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        self._secondary_button(url_row, "Paste", self._paste_url, width=96, height=48).grid(row=0, column=1)
+
+        self._build_preview_card(page)
+        self._build_options_card(page)
+
+        actions = ctk.CTkFrame(page, fg_color="transparent")
+        actions.grid(row=4, column=0, sticky="ew", pady=(18, 0))
+        actions.grid_columnconfigure(0, weight=1)
+        self.download_now_btn = self._primary_button(
+            actions, "Download", self._download_now, height=48, font=ctk.CTkFont(size=15, weight="bold"),
+        )
+        self.download_now_btn.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        self.add_queue_btn = self._secondary_button(
+            actions, "Add to queue", self._add_to_queue, width=150, height=48,
+        )
+        self.add_queue_btn.grid(row=0, column=1)
+
+    def _build_preview_card(self, page):
+        self.preview_card = self._card(page, row=2, pady=(0, 14))
+        self.preview_card.grid_columnconfigure(1, weight=1)
+
+        self.thumbnail_label = ctk.CTkLabel(
+            self.preview_card, text="", width=THUMB_SIZE[0], height=THUMB_SIZE[1],
+            fg_color=FIELD_BG, corner_radius=8,
+        )
+        self.thumbnail_label.grid(row=0, column=0, rowspan=3, padx=14, pady=14, sticky="nw")
+
+        ctk.CTkLabel(
+            self.preview_card, textvariable=self.preview_title_var, font=self.font_heading,
+            text_color=TEXT, wraplength=440, justify="left", anchor="w",
+        ).grid(row=0, column=1, sticky="ew", padx=(0, 16), pady=(16, 0))
+        ctk.CTkLabel(
+            self.preview_card, textvariable=self.preview_meta_var, font=self.font_body,
+            text_color=MUTED, anchor="w",
+        ).grid(row=1, column=1, sticky="ew", padx=(0, 16), pady=(2, 0))
+        ctk.CTkLabel(
+            self.preview_card, textvariable=self.hint_var, font=self.font_small,
+            text_color=ACCENT, wraplength=440, justify="left", anchor="w",
+        ).grid(row=2, column=1, sticky="new", padx=(0, 16), pady=(8, 14))
+
+        self.preview_card.grid_remove()  # shown once a link is pasted
+
+    def _build_options_card(self, page):
+        card = self._card(page, row=3)
+        card.grid_columnconfigure(1, weight=1)
+
+        self._field_label(card, "Format", 0)
+        format_row = ctk.CTkFrame(card, fg_color="transparent")
+        format_row.grid(row=0, column=1, sticky="w", padx=(0, 22), pady=(14, 0))
+        self.format_switch = ctk.CTkSegmentedButton(
+            format_row, values=["MP4", "MP3"], command=self._on_format_changed,
+            height=34, corner_radius=8, font=self.font_label,
+            fg_color=SEGMENT_BG, unselected_color=SEGMENT_BG, unselected_hover_color=SEGMENT_BG,
+            selected_color=SEGMENT_SELECTED, selected_hover_color=SEGMENT_SELECTED, text_color=TEXT,
+        )
+        self.format_switch.set("MP4")
+        self.format_switch.pack(side="left")
+        ctk.CTkLabel(format_row, text="Quality", font=self.font_label, text_color=TEXT).pack(side="left", padx=(28, 12))
+        self.quality_menu = ctk.CTkOptionMenu(
+            format_row, variable=self.quality_var, values=[q.value for q in Quality],
+            width=130, height=34, corner_radius=8, font=self.font_body,
+            fg_color=FIELD_BG, button_color=FIELD_BG, button_hover_color=NAV_HOVER, text_color=TEXT,
+        )
+        self.quality_menu.pack(side="left")
+
+        self._field_label(card, "Trim", 1)
+        ctk.CTkSwitch(
+            card, text="Only download part of the video", variable=self.trim_var,
+            command=self._on_trim_toggled, font=self.font_body, text_color=TEXT, progress_color=ACCENT,
+        ).grid(row=1, column=1, sticky="w", padx=(0, 22), pady=(18, 0))
+
+        self.trim_row = ctk.CTkFrame(card, fg_color="transparent")
+        self.trim_row.grid(row=2, column=1, sticky="w", padx=(0, 22), pady=(10, 0))
+        self._entry(self.trim_row, self.start_var, width=100, justify="center").pack(side="left")
+        ctk.CTkLabel(self.trim_row, text="to", font=self.font_body, text_color=MUTED).pack(side="left", padx=10)
+        self._entry(self.trim_row, self.end_var, width=100, justify="center").pack(side="left")
+        ctk.CTkLabel(
+            self.trim_row, text="Like 1:30 or 1:02:03", font=self.font_small, text_color=MUTED,
+        ).pack(side="left", padx=(14, 0))
+        self.trim_row.grid_remove()
+
+        self._field_label(card, "Save to", 3)
+        save_row = ctk.CTkFrame(card, fg_color="transparent")
+        save_row.grid(row=3, column=1, sticky="ew", padx=(0, 22), pady=(12, 0))
+        save_row.grid_columnconfigure(0, weight=1)
+        self.recent_folders_combo = ctk.CTkComboBox(
+            save_row, variable=self.output_dir_var, values=self._settings["recent_folders"],
+            height=38, corner_radius=8, border_width=1, font=self.font_body,
+            fg_color=FIELD_BG, border_color=CARD_BORDER, button_color=CARD_BORDER,
+            button_hover_color=NAV_ACTIVE, text_color=TEXT,
+        )
+        self.recent_folders_combo.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        self._secondary_button(save_row, "Browse…", self._choose_output_dir, width=100).grid(row=0, column=1)
+
+        self._field_label(card, "File name", 4)
+        name_col = ctk.CTkFrame(card, fg_color="transparent")
+        name_col.grid(row=4, column=1, sticky="ew", padx=(0, 22), pady=(12, 18))
+        self._entry(name_col, self.filename_template_var).pack(fill="x")
+        ctk.CTkLabel(
+            name_col, text="You can use {title}, {channel} and {date}", font=self.font_small, text_color=MUTED,
+        ).pack(anchor="w", pady=(4, 0))
+
+    # ---------- queue page ----------
+
+    def _build_queue_page(self, page):
+        self._page_header(page, "Queue", "Videos added here download one after another.")
+        self.queue_tree, self.queue_empty_label = self._table(
+            page, ("label", "format", "status"), ("Video", "Format", "Status"), (420, 90, 130),
+        )
+        self.start_queue_btn = self._primary_button(page, "Start queue", self._start_queue, height=44)
+        self.start_queue_btn.grid(row=3, column=0, sticky="ew")
+        self._refresh_queue_view()
+
+    # ---------- history page ----------
+
+    def _build_history_page(self, page):
+        self._page_header(page, "History", "Everything you've downloaded. Double-click a row to find the file.")
+
+        # No textvariable: CustomTkinter hides the placeholder text on entries that have one.
+        self.history_search = self._entry(page, None, placeholder_text="Search by title")
+        self.history_search.grid(row=1, column=0, sticky="ew", pady=(0, 14))
+        self.history_search.bind("<KeyRelease>", self._on_history_search_changed)
+
+        self.history_tree, self.history_empty_label = self._table(
+            page, ("title", "format", "date", "path"), ("Video", "Format", "Downloaded", None),
+            (400, 90, 160, None), displaycolumns=("title", "format", "date"),
+        )
         self.history_tree.bind("<Double-1>", self._on_history_row_double_click)
 
-        tb.Button(
-            parent, text="Clear History", bootstyle="danger-outline", command=self._clear_history,
-        ).grid(row=2, column=0, sticky=W)
+        self._secondary_button(
+            page, "Clear history", self._clear_history, text_color=DANGER, width=140,
+        ).grid(row=3, column=0, sticky="w")
 
         self._refresh_history_view()
 
     def _on_history_search_changed(self, *args):
-        self._refresh_history_view(self.history_search_var.get())
+        self._refresh_history_view(self.history_search.get())
 
     def _refresh_history_view(self, filter_text: str = ""):
         self.history_tree.delete(*self.history_tree.get_children())
@@ -263,9 +410,11 @@ class GetClipApp:
             if filter_text and filter_text not in entry["title"].lower():
                 continue
             self.history_tree.insert(
-                "", END,
+                "", "end",
                 values=(entry["title"], entry["format"], entry["date"], entry.get("path", "")),
             )
+        message = "No matches." if filter_text else "Nothing downloaded yet."
+        self._show_empty(self.history_empty_label, message, not self.history_tree.get_children())
 
     def _on_history_row_double_click(self, event):
         selected = self.history_tree.selection()
@@ -276,50 +425,65 @@ class GetClipApp:
         if path:
             reveal_in_file_manager(path)
         else:
-            tb.dialogs.Messagebox.show_info("This entry doesn't have a saved file path.", "Not available")
+            messagebox.showinfo("Not available", "This entry doesn't have a saved file path.", parent=self.root)
 
     def _clear_history(self):
         clear_history()
         self._refresh_history_view()
 
-    # ---------- settings tab ----------
+    # ---------- settings page ----------
 
-    def _build_settings_tab(self, parent):
-        tb.Label(parent, text="Appearance", font=("", 11, "bold")).pack(anchor=W, pady=(0, 8))
-        tb.Checkbutton(
-            parent, text="Dark mode", variable=self.dark_mode_var,
-            bootstyle="round-toggle", command=self._toggle_theme,
-        ).pack(anchor=W, pady=(0, 24))
+    def _build_settings_page(self, page):
+        self._page_header(page, "Settings", "Appearance, save folders and updates.")
 
-        tb.Label(parent, text="Recent Folders", font=("", 11, "bold")).pack(anchor=W, pady=(0, 8))
-        self.settings_folders_list = tb.Treeview(
-            parent, columns=("folder",), show="headings", height=5,
+        appearance = self._card(page, row=1, pady=(0, 14))
+        ctk.CTkLabel(appearance, text="Appearance", font=self.font_heading, text_color=TEXT).pack(
+            anchor="w", padx=22, pady=(18, 10),
         )
-        self.settings_folders_list.heading("folder", text="Folder")
-        self.settings_folders_list.column("folder", width=460)
-        self.settings_folders_list.pack(fill=X, pady=(0, 8))
+        ctk.CTkSwitch(
+            appearance, text="Dark mode", variable=self.dark_mode_var, command=self._toggle_theme,
+            font=self.font_body, text_color=TEXT, progress_color=ACCENT,
+        ).pack(anchor="w", padx=22, pady=(0, 20))
 
-        tb.Button(
-            parent, text="Clear Recent Folders", bootstyle="danger-outline",
-            command=self._clear_recent_folders,
-        ).pack(anchor=W, pady=(0, 24))
+        folders = self._card(page, row=2, pady=(0, 14))
+        ctk.CTkLabel(folders, text="Recent save folders", font=self.font_heading, text_color=TEXT).pack(
+            anchor="w", padx=22, pady=(18, 8),
+        )
+        self.settings_folders_list = ctk.CTkFrame(folders, fg_color="transparent")
+        self.settings_folders_list.pack(fill="x", padx=22)
+        self._secondary_button(
+            folders, "Clear recent folders", self._clear_recent_folders, text_color=DANGER, width=180,
+        ).pack(anchor="w", padx=22, pady=(12, 20))
 
-        tb.Label(parent, text="About", font=("", 11, "bold")).pack(anchor=W, pady=(0, 8))
-        tb.Label(parent, text=f"GetClip v{APP_VERSION}", bootstyle=SECONDARY).pack(anchor=W)
-
-        tb.Button(
-            parent, text="Check for Updates", bootstyle="secondary-outline",
-            command=self._check_for_updates,
-        ).pack(anchor=W, pady=(8, 4))
-        tb.Label(parent, textvariable=self.update_status_var, bootstyle="info", wraplength=420, justify=LEFT).pack(anchor=W)
+        about = self._card(page, row=3)
+        ctk.CTkLabel(about, text="About", font=self.font_heading, text_color=TEXT).pack(
+            anchor="w", padx=22, pady=(18, 4),
+        )
+        ctk.CTkLabel(about, text=f"{APP_NAME} v{APP_VERSION}", font=self.font_body, text_color=MUTED).pack(
+            anchor="w", padx=22,
+        )
+        self._secondary_button(about, "Check for updates", self._check_for_updates, width=170).pack(
+            anchor="w", padx=22, pady=(12, 6),
+        )
+        ctk.CTkLabel(
+            about, textvariable=self.update_status_var, font=self.font_small, text_color=ACCENT,
+            wraplength=520, justify="left",
+        ).pack(anchor="w", padx=22, pady=(0, 16))
 
         self._refresh_settings_folders()
 
     def _refresh_settings_folders(self):
-        self.settings_folders_list.delete(*self.settings_folders_list.get_children())
-        settings = load_settings()
-        for folder in settings.get("recent_folders", []):
-            self.settings_folders_list.insert("", END, values=(folder,))
+        for child in self.settings_folders_list.winfo_children():
+            child.destroy()
+        folders = load_settings().get("recent_folders", [])
+        for folder in folders:
+            ctk.CTkLabel(
+                self.settings_folders_list, text=folder, font=self.font_body, text_color=TEXT, anchor="w",
+            ).pack(fill="x", pady=1)
+        if not folders:
+            ctk.CTkLabel(
+                self.settings_folders_list, text="None yet.", font=self.font_body, text_color=MUTED,
+            ).pack(anchor="w")
 
     def _clear_recent_folders(self):
         settings = load_settings()
@@ -329,10 +493,12 @@ class GetClipApp:
         self._refresh_settings_folders()
 
     def _toggle_theme(self):
-        theme = "darkly" if self.dark_mode_var.get() else "flatly"
-        self.root.style.theme_use(theme)
+        dark = self.dark_mode_var.get()
+        ctk.set_appearance_mode("dark" if dark else "light")
+        self._style_tables()
         settings = load_settings()
-        settings["theme"] = theme
+        # Keep the old ttkbootstrap theme names so existing settings files carry over.
+        settings["theme"] = "darkly" if dark else "flatly"
         save_settings(settings)
 
     def _check_for_updates(self):
@@ -353,40 +519,60 @@ class GetClipApp:
         else:
             self.update_status_var.set("You're up to date.")
 
-    # ---------- footer ----------
+    # ---------- status bar ----------
 
-    def _build_footer(self):
-        footer = tb.Frame(self.root, padding=24)
-        footer.pack(fill=X, side=BOTTOM)
+    def _build_status_bar(self, parent):
+        bar = ctk.CTkFrame(parent, fg_color="transparent")
+        bar.grid(row=1, column=0, sticky="ew", padx=36, pady=(18, 22))
+        bar.grid_columnconfigure(0, weight=1)
 
-        self.download_now_btn = tb.Button(
-            footer, text="Download Now", bootstyle=SUCCESS, command=self._download_now,
+        self.progress = ctk.CTkProgressBar(
+            bar, height=6, corner_radius=3, progress_color=ACCENT, fg_color=CARD_BORDER,
         )
-        self.download_now_btn.pack(fill=X, pady=(0, 10), ipady=8)
+        self.progress.set(0)
+        self.progress.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 10))
+        self.progress.grid_remove()  # shown once a download starts
 
-        self.progress = tb.Progressbar(footer, mode="determinate", maximum=100, bootstyle="info-striped")
-        self.progress.pack(fill=X, pady=(0, 6))
-
-        bottom_row = tb.Frame(footer)
-        bottom_row.pack(fill=X)
-        tb.Label(bottom_row, textvariable=self.status_var, bootstyle=SECONDARY).pack(side=LEFT)
-
-        self.show_in_finder_btn = tb.Button(
-            bottom_row, text=REVEAL_LABEL, bootstyle="link", state=DISABLED,
-            command=self._show_last_in_finder,
+        ctk.CTkLabel(bar, textvariable=self.status_var, font=self.font_body, text_color=MUTED, anchor="w").grid(
+            row=1, column=0, sticky="w",
         )
-        self.show_in_finder_btn.pack(side=RIGHT)
-
-        self.copy_path_btn = tb.Button(
-            bottom_row, text="Copy Path", bootstyle="link", state=DISABLED,
-            command=self._copy_last_path,
+        link_style = dict(
+            fg_color="transparent", hover_color=NAV_HOVER, text_color=ACCENT,
+            font=self.font_body, height=30, width=0, corner_radius=6,
         )
-        self.copy_path_btn.pack(side=RIGHT, padx=(0, 12))
+        self.copy_path_btn = ctk.CTkButton(bar, text="Copy path", command=self._copy_last_path, **link_style)
+        self.show_in_finder_btn = ctk.CTkButton(bar, text=REVEAL_LABEL, command=self._show_last_in_finder, **link_style)
+        self._set_result_links_visible(False)
+
+    def _set_result_links_visible(self, visible: bool):
+        if visible:
+            self.copy_path_btn.grid(row=1, column=1, padx=(0, 4))
+            self.show_in_finder_btn.grid(row=1, column=2)
+        else:
+            self.copy_path_btn.grid_remove()
+            self.show_in_finder_btn.grid_remove()
 
     # ---------- behavior ----------
 
+    def _paste_url(self):
+        try:
+            self.url_var.set(self.root.clipboard_get().strip())
+        except tk.TclError:
+            pass  # clipboard empty or not text
+
+    def _on_format_changed(self, value: str):
+        self.format_var.set(value.lower())
+        # Quality only applies to video.
+        self.quality_menu.configure(state="disabled" if value == "MP3" else "normal")
+
+    def _on_trim_toggled(self):
+        if self.trim_var.get():
+            self.trim_row.grid()
+        else:
+            self.trim_row.grid_remove()
+
     def _choose_output_dir(self):
-        chosen = filedialog.askdirectory()
+        chosen = filedialog.askdirectory(parent=self.root)
         if chosen:
             self.output_dir_var.set(chosen)
             self._update_recent_folders(chosen)
@@ -405,40 +591,50 @@ class GetClipApp:
 
         self.preview_title_var.set("")
         self.preview_meta_var.set("")
-        self.thumbnail_label.configure(image="")
+        self.thumbnail_label.configure(image=None)
+        self._thumbnail_image = None
 
         url = self.url_var.get().strip()
         if not url:
+            self.preview_card.grid_remove()
             return
 
+        self.preview_card.grid()
+        self.preview_title_var.set("Loading preview…")
         self._debounce_id = self.root.after(PREVIEW_DEBOUNCE_MS, lambda: self._start_preview_fetch(url))
 
     def _start_preview_fetch(self, url: str):
-        self.preview_title_var.set("Loading preview...")
         thread = threading.Thread(target=self._fetch_preview_in_background, args=(url,), daemon=True)
         thread.start()
 
     def _fetch_preview_in_background(self, url: str):
         try:
             preview = fetch_preview(url)
-            thumbnail_image = None
+            thumbnail = None
             if preview.thumbnail_url:
-                thumbnail_image = load_thumbnail(preview.thumbnail_url, max_width=200)
+                try:
+                    thumbnail = load_thumbnail(preview.thumbnail_url, (THUMB_SIZE[0] * 2, THUMB_SIZE[1] * 2))
+                except Exception:
+                    pass  # a missing thumbnail shouldn't hide the title
             meta = self._format_duration(preview.duration_seconds)
-            self.root.after(0, lambda: self._show_preview(preview.title, meta, thumbnail_image))
+            self.root.after(0, lambda: self._show_preview(url, preview.title, meta, thumbnail))
         except Exception:
-            self.root.after(0, lambda: self.preview_title_var.set(""))
+            self.root.after(0, lambda: self._show_preview_failed(url))
 
-    def _show_preview(self, title: str, meta: str, thumbnail_image):
-        if self.url_var.get().strip() == "":
-            return
+    def _show_preview(self, url: str, title: str, meta: str, thumbnail):
+        if self.url_var.get().strip() != url:
+            return  # the link changed while this was loading
 
         self.preview_title_var.set(title)
         self.preview_meta_var.set(meta)
 
-        if thumbnail_image is not None:
-            self._thumbnail_image = thumbnail_image
+        if thumbnail is not None:
+            self._thumbnail_image = ctk.CTkImage(light_image=thumbnail, dark_image=thumbnail, size=THUMB_SIZE)
             self.thumbnail_label.configure(image=self._thumbnail_image)
+
+    def _show_preview_failed(self, url: str):
+        if self.url_var.get().strip() == url:
+            self.preview_title_var.set("Couldn't load a preview for this link.")
 
     @staticmethod
     def _format_duration(seconds) -> str:
@@ -448,8 +644,8 @@ class GetClipApp:
         h, remainder = divmod(seconds, 3600)
         m, s = divmod(remainder, 60)
         if h:
-            return f"Duration: {h}:{m:02d}:{s:02d}"
-        return f"Duration: {m}:{s:02d}"
+            return f"Duration {h}:{m:02d}:{s:02d}"
+        return f"Duration {m}:{s:02d}"
 
     def _add_to_queue(self):
         job = self._build_job_from_inputs()
@@ -459,10 +655,11 @@ class GetClipApp:
         self.queue.append(QueueItem(job=job, label=self._current_label(job)))
         self._refresh_queue_view()
         self.url_var.set("")
+        self.status_var.set(f"Added to queue ({len(self.queue)} item{'s' if len(self.queue) != 1 else ''})")
 
     def _download_now(self):
         if self._busy:
-            tb.dialogs.Messagebox.show_info("Wait for the current download to finish first.", "Busy")
+            messagebox.showinfo("Busy", "Wait for the current download to finish first.", parent=self.root)
             return
 
         job = self._build_job_from_inputs()
@@ -473,10 +670,10 @@ class GetClipApp:
         self.url_var.set("")
 
         self._set_busy(True)
-        self.show_in_finder_btn.configure(state=DISABLED)
-        self.copy_path_btn.configure(state=DISABLED)
+        self._set_result_links_visible(False)
         self.status_var.set(f"Starting: {label}")
-        self.progress["value"] = 0
+        self.progress.set(0)
+        self.progress.grid()
 
         thread = threading.Thread(target=self._run_single_download, args=(job, label), daemon=True)
         thread.start()
@@ -484,45 +681,49 @@ class GetClipApp:
     def _run_single_download(self, job: DownloadJob, label: str):
         try:
             path = run_download(job, on_progress=lambda d: self._handle_single_progress(label, d))
-            self.root.after(0, lambda: self._on_single_download_finished(label, path))
+            self.root.after(0, lambda: self._on_single_download_finished(label, job, path))
         except Exception as e:
             self.root.after(0, lambda: self._on_single_download_failed(str(e)))
 
+    @staticmethod
+    def _percent_from(progress_data: dict) -> float:
+        percent_text = progress_data.get("_percent_str", "0%").strip().replace("%", "")
+        try:
+            return float(percent_text)
+        except ValueError:
+            return 0.0
+
     def _handle_single_progress(self, label: str, progress_data: dict):
         if progress_data["status"] == "downloading":
-            percent_text = progress_data.get("_percent_str", "0%").strip().replace("%", "")
-            try:
-                percent = float(percent_text)
-            except ValueError:
-                percent = 0.0
+            percent = self._percent_from(progress_data)
             self.root.after(0, lambda p=percent: self._update_single_progress(label, p))
         elif progress_data["status"] == "finished":
             self.root.after(0, lambda: self.status_var.set(f"Converting: {label}"))
 
     def _update_single_progress(self, label: str, percent: float):
-        self.progress["value"] = percent
+        self.progress.set(percent / 100)
         self.status_var.set(f"{label} — {percent:.0f}%")
 
-    def _on_single_download_finished(self, label: str, path: str):
-        self.progress["value"] = 100
+    def _on_single_download_finished(self, label: str, job: DownloadJob, path: str):
+        self.progress.set(1)
         self.status_var.set(f"Done: {label}")
         self._last_downloaded_path = path
-        self.show_in_finder_btn.configure(state=NORMAL)
-        self.copy_path_btn.configure(state=NORMAL)
+        self._set_result_links_visible(True)
         self._set_busy(False)
         send_notification("GetClip", f"Finished: {label}")
         add_history_entry({
             "title": label,
-            "format": self.format_var.get().upper(),
+            "format": job.media_format.value.upper(),
             "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "path": path,
         })
-        self._refresh_history_view(self.history_search_var.get())
+        self._refresh_history_view(self.history_search.get())
 
     def _on_single_download_failed(self, error_message: str):
-        self.status_var.set("Error")
+        self.status_var.set("Download failed")
+        self.progress.grid_remove()
         self._set_busy(False)
-        tb.dialogs.Messagebox.show_error(error_message, "Download failed")
+        messagebox.showerror("Download failed", error_message, parent=self.root)
 
     def _show_last_in_finder(self):
         if self._last_downloaded_path:
@@ -536,12 +737,15 @@ class GetClipApp:
 
     def _set_busy(self, busy: bool):
         self._busy = busy
-        state = DISABLED if busy else NORMAL
-        self.download_now_btn.configure(state=state)
+        state = "disabled" if busy else "normal"
+        self.download_now_btn.configure(state=state, text="Downloading…" if busy else "Download")
         self.start_queue_btn.configure(state=state)
 
     def _current_label(self, job: DownloadJob) -> str:
-        label = self.preview_title_var.get().strip() or job.url
+        title = self.preview_title_var.get().strip()
+        if title in ("Loading preview…", "Couldn't load a preview for this link."):
+            title = ""
+        label = title or job.url
         if len(label) > 55:
             label = label[:52] + "..."
         return label
@@ -550,37 +754,50 @@ class GetClipApp:
         self.queue_tree.delete(*self.queue_tree.get_children())
         for index, item in enumerate(self.queue):
             self.queue_tree.insert(
-                "", END, iid=str(index),
+                "", "end", iid=str(index),
                 values=(item.label, item.job.media_format.value.upper(), item.status.value),
                 tags=(item.status.name.lower(),),
             )
+        self._show_empty(
+            self.queue_empty_label, "The queue is empty. Use “Add to queue” on the Download page.",
+            not self.queue,
+        )
+        pending = sum(1 for item in self.queue if item.status == QueueStatus.PENDING)
+        self.nav_buttons["Queue"].configure(text=f"Queue  ·  {pending}" if pending else "Queue")
 
     def _build_job_from_inputs(self) -> DownloadJob | None:
         url = self.url_var.get().strip()
         if not url:
-            tb.dialogs.Messagebox.show_error("Paste a URL first.", "Missing URL")
+            messagebox.showerror("Missing link", "Paste a link first.", parent=self.root)
+            self.url_entry.focus_set()
             return None
 
         try:
             os.makedirs(self.output_dir_var.get(), exist_ok=True)
         except OSError as e:
-            tb.dialogs.Messagebox.show_error(
-                f"Can't access output folder:\n{self.output_dir_var.get()}\n\n"
-                f"({e})\n\nIs the drive connected?",
-                "Output folder unavailable",
+            messagebox.showerror(
+                "Save folder unavailable",
+                f"Can't access the save folder:\n{self.output_dir_var.get()}\n\n({e})\n\nIs the drive connected?",
+                parent=self.root,
             )
             return None
-
-        self._update_recent_folders(self.output_dir_var.get())
 
         start_seconds = None
         end_seconds = None
         if self.trim_var.get():
-            start_seconds = self.start_h.get() * 3600 + self.start_m.get() * 60 + self.start_s.get()
-            end_seconds = self.end_h.get() * 3600 + self.end_m.get() * 60 + self.end_s.get()
-            if end_seconds <= start_seconds:
-                tb.dialogs.Messagebox.show_error("End time must be after start time.", "Invalid range")
+            try:
+                start_seconds = parse_timestamp(self.start_var.get() or "0")
+                end_seconds = parse_timestamp(self.end_var.get())
+            except ValueError:
+                messagebox.showerror(
+                    "Invalid time", "Enter trim times like 1:30 or 1:02:03.", parent=self.root,
+                )
                 return None
+            if end_seconds <= start_seconds:
+                messagebox.showerror("Invalid range", "The end time must be after the start time.", parent=self.root)
+                return None
+
+        self._update_recent_folders(self.output_dir_var.get())
 
         return DownloadJob(
             url=url,
@@ -594,15 +811,18 @@ class GetClipApp:
 
     def _start_queue(self):
         if self._busy:
-            tb.dialogs.Messagebox.show_info("Wait for the current download to finish first.", "Busy")
+            messagebox.showinfo("Busy", "Wait for the current download to finish first.", parent=self.root)
             return
 
         pending = [item for item in self.queue if item.status == QueueStatus.PENDING]
         if not pending:
-            tb.dialogs.Messagebox.show_info("Add at least one video to the queue first.", "Queue is empty")
+            messagebox.showinfo("Queue is empty", "Add at least one video to the queue first.", parent=self.root)
             return
 
         self._set_busy(True)
+        self._set_result_links_visible(False)
+        self.progress.set(0)
+        self.progress.grid()
         thread = threading.Thread(target=self._process_queue, daemon=True)
         thread.start()
 
@@ -631,26 +851,23 @@ class GetClipApp:
     def _mark_item_downloading(self, item: QueueItem, completed: int, total: int):
         item.status = QueueStatus.DOWNLOADING
         self._refresh_queue_view()
-        self.progress["value"] = 0
+        self.progress.set(0)
         self.status_var.set(f"[{completed}/{total}] Starting: {item.label}")
 
     def _handle_queue_progress(self, item: QueueItem, completed: int, total: int, progress_data: dict):
         if progress_data["status"] == "downloading":
-            percent_text = progress_data.get("_percent_str", "0%").strip().replace("%", "")
-            try:
-                percent = float(percent_text)
-            except ValueError:
-                percent = 0.0
+            percent = self._percent_from(progress_data)
             self.root.after(0, lambda p=percent: self._update_progress(p, item.label, completed, total))
         elif progress_data["status"] == "finished":
             self.root.after(0, lambda: self.status_var.set(f"[{completed}/{total}] Converting: {item.label}"))
 
     def _update_progress(self, percent: float, label: str, completed: int, total: int):
-        self.progress["value"] = percent
+        self.progress.set(percent / 100)
         self.status_var.set(f"[{completed}/{total}] {label} — {percent:.0f}%")
 
     def _mark_item_done(self, item: QueueItem, path: str = ""):
         item.status = QueueStatus.DONE
+        self._last_downloaded_path = path
         self._refresh_queue_view()
         add_history_entry({
             "title": item.label,
@@ -658,7 +875,7 @@ class GetClipApp:
             "date": datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
             "path": path,
         })
-        self._refresh_history_view(self.history_search_var.get())
+        self._refresh_history_view(self.history_search.get())
 
     def _mark_item_failed(self, item: QueueItem, error: str):
         item.status = QueueStatus.FAILED
@@ -667,13 +884,15 @@ class GetClipApp:
 
     def _on_queue_finished(self):
         self._set_busy(False)
-        self.progress["value"] = 100
+        self.progress.set(1)
+        if self._last_downloaded_path:
+            self._set_result_links_visible(True)
 
         failed = [item for item in self.queue if item.status == QueueStatus.FAILED]
         if failed:
             self.status_var.set(f"Queue finished with {len(failed)} error(s)")
             names = "\n".join(item.label for item in failed)
-            tb.dialogs.Messagebox.show_error(f"These failed to download:\n\n{names}", "Some downloads failed")
+            messagebox.showerror("Some downloads failed", f"These failed to download:\n\n{names}", parent=self.root)
             send_notification("GetClip", f"Queue finished with {len(failed)} error(s)")
         else:
             self.status_var.set("Queue finished")
@@ -681,9 +900,14 @@ class GetClipApp:
 
 
 def main():
-    root = tb.Window(themename=load_settings().get("theme", "darkly"))
-    icon_image = tb.PhotoImage(file=resource_path("assets/icon.png"))
+    settings = load_settings()
+    ctk.set_appearance_mode("light" if settings.get("theme") == "flatly" else "dark")
+
+    root = ctk.CTk()
+    icon_image = tk.PhotoImage(file=resource_path("assets/icon.png"))
     root.iconphoto(True, icon_image)
+    # On Windows CustomTkinter swaps in its own window icon shortly after start-up; put ours back.
+    root.after(300, lambda: root.iconphoto(True, icon_image))
     app = GetClipApp(root)
     app._icon_ref = icon_image
     root.mainloop()
