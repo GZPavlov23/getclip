@@ -14,7 +14,7 @@
 
 **[Download for Windows](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip-Setup.exe)** · **[Download for Mac](https://github.com/GZPavlov23/getclip/releases/latest)** · [All releases](https://github.com/GZPavlov23/getclip/releases)
 
-<img src="assets/screenshots/download-dark-v0.5.png" alt="GetClip's Download page in dark mode, showing a pasted YouTube link with its thumbnail, title and duration, and the format, trim and save options below" width="760">
+<img src="assets/readme/demo.gif" alt="GetClip in action: a YouTube link is pasted, the preview with thumbnail, title and duration appears, trimming is turned on with a start time of 0:30, and Download runs with a progress bar showing speed and time left until a Download finished message with Show in Finder appears" width="760">
 
 </div>
 
