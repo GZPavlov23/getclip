@@ -1,11 +1,11 @@
 import hashlib
 import io
-import urllib.request
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps
 
 import getclip.core.settings as settings
+from getclip.core.net import urlopen
 
 # Small copies kept for the Queue and History lists, so they don't need the internet to show.
 CACHE_SIZE = (160, 90)
@@ -14,7 +14,7 @@ MAX_CACHED = 400
 
 def load_thumbnail(url: str, size: tuple[int, int]) -> Image.Image:
     """Download a thumbnail and crop it to fill `size`, so tall TikTok frames match wide YouTube ones."""
-    with urllib.request.urlopen(url, timeout=10) as response:
+    with urlopen(url) as response:
         raw_bytes = response.read()
 
     image = Image.open(io.BytesIO(raw_bytes)).convert("RGB")

@@ -1,14 +1,13 @@
 import json
-import urllib.request
+
+from getclip.core.net import urlopen
 
 GITHUB_API_URL = "https://api.github.com/repos/{repo}/releases/latest"
 
 
 def check_for_update(current_version: str, repo: str = "GZPavlov23/getclip"):
     url = GITHUB_API_URL.format(repo=repo)
-    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
-
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with urlopen(url, headers={"Accept": "application/vnd.github+json"}) as response:
         data = json.load(response)
 
     latest_tag = data.get("tag_name", "").lstrip("v")
