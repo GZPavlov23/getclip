@@ -1,7 +1,6 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="GetClip logo" width="96">
-
+<img src="assets/readme/hero.jpg" alt="The GetClip logo and the words Paste a link. Get the video., next to a laptop showing the GetClip app with a YouTube video ready to download">
 # GetClip
 
 **Paste a link, get the video.** A small desktop app for saving YouTube, TikTok, Instagram and Twitch videos as MP4 or MP3, with trimming, playlists, a batch queue and a live preview.
@@ -17,6 +16,12 @@
 <img src="assets/readme/demo.gif" alt="GetClip in action: a YouTube link is pasted, the preview with thumbnail, title and duration appears, trimming is turned on with a start time of 0:30, and Download runs with a progress bar showing speed and time left until a Download finished message with Show in Finder appears" width="760">
 
 </div>
+
+## Why GetClip?
+
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) is one of the best tools for downloading videos, but you use it by typing commands in a terminal, and it needs ffmpeg installed separately. GetClip puts it in a normal window: paste a link, check the preview, click **Download**. ffmpeg is already included.
+
+<img src="assets/readme/before-after.jpg" alt="Before: a terminal full of yt-dlp commands and output, ending in an error that ffmpeg wasn't found. After: the GetClip window with a pasted link, its preview and a Download button">
 
 ## Features
 
