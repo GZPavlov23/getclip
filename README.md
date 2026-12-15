@@ -7,6 +7,7 @@
 **Paste a link, get the video.** A small desktop app for saving YouTube, TikTok, Instagram and Twitch videos as MP4 or MP3, with trimming, playlists, a batch queue and a live preview.
 
 [![Latest release](https://img.shields.io/github/v/release/GZPavlov23/getclip)](https://github.com/GZPavlov23/getclip/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/GZPavlov23/getclip/total)](https://github.com/GZPavlov23/getclip/releases)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
