@@ -218,6 +218,14 @@ Bug reports and ideas are welcome in [Issues](https://github.com/GZPavlov23/getc
 
 ## Changelog
 
+**v0.5.1**
+- **Security fix:** on Windows, a video with a specially crafted title could run commands on your PC when its download finished. Titles are now never treated as commands. Please update.
+- Updates are only accepted from GetClip's own GitHub releases, and each download is checked against GitHub's published checksum before it's installed.
+- Thumbnails are only loaded from web addresses, up to 10 MB.
+- **Settings → Open-source licenses** lists the software included in GetClip, and its licenses now come with the app.
+- Notifications no longer briefly freeze the window or flash a console window on Windows.
+- Updated instructions for opening the app the first time on macOS 15 and newer.
+
 **v0.5.0**
 - **Playlists:** paste a YouTube playlist link, choose which videos you want, and they go into the queue.
 - **Thumbnails** in the Queue and History lists.
