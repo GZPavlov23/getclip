@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt pyinstaller
+      - run: pip install -r requirements-build.txt
       - name: Check a video title can't run as a command in notifications
         run: python -c "import os, subprocess; from getclip.services.downloader import notification_command as n; c, e = n('Windows', 'GetClip', 'Finished: x\u2019; New-Item injected.txt; #'); r = subprocess.run(c, env={**os.environ, **e}); assert r.returncode == 0, r; assert not os.path.exists('injected.txt'), 'the title ran as a command'"
       - run: pyinstaller GetClip.win.spec
@@ -95,7 +95,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -c "import tkinter; print('Tk', tkinter.TkVersion)"
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-build.txt
       - run: ./build.sh
       - run: mv dist/GetClip.zip dist/GetClip-mac-${{ matrix.name }}.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

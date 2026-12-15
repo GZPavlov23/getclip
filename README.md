@@ -191,7 +191,7 @@ The [Build and release](.github/workflows/release.yml) workflow runs the tests, 
 
 **To build on your own computer:**
 - macOS: with the virtual environment active, run `./build.sh`. It creates `dist/GetClip.app` and `dist/GetClip.zip`.
-- Windows: `pip install -r requirements.txt pyinstaller`, then `pyinstaller GetClip.win.spec`. It creates `dist\GetClip.exe` and the folder `dist\GetClip\`. To make the installer as well, install [Inno Setup](https://jrsoftware.org/isinfo.php) and run `iscc /DAppVersion=0.5.0 installer\GetClip.iss`, which creates `dist\GetClip-Setup.exe`.
+- Windows: `pip install -r requirements-build.txt`, then `pyinstaller GetClip.win.spec`. It creates `dist\GetClip.exe` and the folder `dist\GetClip\`. To make the installer as well, install [Inno Setup](https://jrsoftware.org/isinfo.php) and run `iscc /DAppVersion=0.5.0 installer\GetClip.iss`, which creates `dist\GetClip-Setup.exe`.
 
 ## Project structure
 

@@ -1,5 +1,11 @@
-yt-dlp
-customtkinter
-Pillow
-imageio-ffmpeg
-certifi
+# Exact versions, so every build uses the same, reviewed code. Dependabot opens a pull request
+# each week when one has a new version; yt-dlp especially should be kept up to date, because
+# the sites change often.
+yt-dlp==2026.12.12
+customtkinter==6.0.0
+Pillow==13.0.0
+imageio-ffmpeg==0.8.2
+certifi==2026.11.20
+# needed by customtkinter
+darkdetect==0.8.0
+packaging==26.4

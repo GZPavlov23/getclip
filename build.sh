@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 
-python3 -m pip install -q pyinstaller
+python3 -m pip install -q -r requirements-build.txt
 python3 -m PyInstaller --noconfirm GetClip.mac.spec
 
 rm -f dist/GetClip.zip
