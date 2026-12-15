@@ -1,0 +1,77 @@
+name: Build and release
+
+# Pushing a tag like v0.4.0 builds the Windows and Mac apps and publishes a GitHub release
+# with notes from the README's changelog. Running it by hand from the Actions tab only builds
+# the apps; download them from the run's page.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller GetClip.win.spec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GetClip-windows
+          path: dist/GetClip.exe
+
+  mac:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            name: apple-silicon
+          - runner: macos-15-intel
+            name: intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -c "import tkinter; print('Tk', tkinter.TkVersion)"
+      - run: pip install -r requirements.txt
+      - run: ./build.sh
+      - run: mv dist/GetClip.zip dist/GetClip-mac-${{ matrix.name }}.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GetClip-mac-${{ matrix.name }}
+          path: dist/GetClip-mac-${{ matrix.name }}.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - run: python scripts/release_notes.py "$GITHUB_REF_NAME" > notes.md
+      - run: gh release create "$GITHUB_REF_NAME" release/* --title "GetClip $GITHUB_REF_NAME" --notes-file notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

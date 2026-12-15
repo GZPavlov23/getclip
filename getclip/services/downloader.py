@@ -1,12 +1,15 @@
+import locale
 import os
 import platform
 import shutil
 import subprocess
+import threading
+import time
 from typing import Callable, Optional
 
 import yt_dlp
+from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessor
 
-from getclip.core.config import resource_path
 from getclip.core.models import DownloadJob, MediaFormat, VideoPreview
 from getclip.core.url_utils import SUPPORTED_SITES_MESSAGE, is_supported_url
 
@@ -18,6 +21,10 @@ ALLOWED_EXTRACTORS = ["youtube.*", "youtubeytbe", "twitch.*", "tiktok.*", "vm\\.
 
 class UnsupportedSiteError(ValueError):
     pass
+
+
+class DownloadCancelledError(Exception):
+    """The user pressed Cancel."""
 
 
 def _require_supported(url: str) -> None:
@@ -97,18 +104,89 @@ def _pick_thumbnail_url(info: dict, target_width: int) -> str | None:
 
     return sized[-1]["url"]
 
-def run_download(job: DownloadJob, on_progress: Optional[ProgressCallback] = None) -> str:
-    _require_supported(job.url)
-    ydl_opts = _build_ydl_options(job, on_progress)
+def run_download(
+    job: DownloadJob,
+    on_progress: Optional[ProgressCallback] = None,
+    cancel_event: Optional[threading.Event] = None,
+) -> str:
+    """Download `job` and return the saved file's path.
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(job.url, download=True)
-        filename = ydl.prepare_filename(info)
+    Setting `cancel_event` stops the download at its next progress update and raises
+    DownloadCancelledError; the half-downloaded files are deleted.
+    """
+    _require_supported(job.url)
+    partial_files: set[str] = set()
+    started_at = time.time()
+
+    def check_cancel(progress: dict) -> None:
+        for key in ("tmpfilename", "filename"):
+            if progress.get(key):
+                partial_files.add(progress[key])
+        if cancel_event is not None and cancel_event.is_set():
+            raise yt_dlp.utils.DownloadCancelled("Cancelled")
+
+    def progress_hook(progress: dict) -> None:
+        check_cancel(progress)
+        if on_progress is not None:
+            on_progress(progress)
+
+    ydl_opts = _build_ydl_options(job, progress_hook)
+    ydl_opts["postprocessor_hooks"] = [check_cancel]
+    if ydl_opts.get("ffmpeg_location"):
+        # Some of yt-dlp's checks (e.g. for trimming) ignore the ffmpeg_location option and read
+        # this instead, as its command-line tool sets both. It only applies to the current thread.
+        FFmpegPostProcessor._ffmpeg_location.set(ydl_opts["ffmpeg_location"])
+
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(job.url, download=True)
+            filename = ydl.prepare_filename(info)
+    except Exception:
+        if cancel_event is not None and cancel_event.is_set():
+            _delete_partial_files(partial_files, started_at)
+            raise DownloadCancelledError() from None
+        raise
 
     if job.media_format == MediaFormat.MP3:
         filename = os.path.splitext(filename)[0] + ".mp3"
 
     return filename
+
+
+def _delete_partial_files(paths: set[str], started_at: float) -> None:
+    """Delete what a cancelled download left behind. Only files written since it started are
+    touched, so a file that was already there under the same name is never removed."""
+    for path in paths:
+        for candidate in (path, path + ".part", path + ".ytdl"):
+            try:
+                if os.path.getmtime(candidate) >= started_at:
+                    os.remove(candidate)
+            except OSError:
+                pass
+
+
+def describe_progress(progress: dict) -> str:
+    """"12.4 MB/s · 0:42 left" from a yt-dlp progress update, leaving out what isn't known."""
+    parts = []
+    speed = progress.get("speed")
+    if speed:
+        parts.append(f"{_human_size(speed)}/s")
+    eta = progress.get("eta")
+    if eta is not None:
+        eta = int(eta)
+        h, remainder = divmod(eta, 3600)
+        m, s = divmod(remainder, 60)
+        parts.append(f"{h}:{m:02d}:{s:02d} left" if h else f"{m}:{s:02d} left")
+    return " · ".join(parts)
+
+
+def _human_size(num_bytes: float) -> str:
+    for unit in ("B", "KB", "MB", "GB"):
+        if num_bytes < 1000 or unit == "GB":
+            return f"{num_bytes:.0f} {unit}" if unit in ("B", "KB") else f"{num_bytes:.1f} {unit}"
+        num_bytes /= 1000
+    return f"{num_bytes:.1f} GB"
+
 
 def _build_ydl_options(job: DownloadJob, on_progress: Optional[ProgressCallback]) -> dict:
     options = {
@@ -117,6 +195,7 @@ def _build_ydl_options(job: DownloadJob, on_progress: Optional[ProgressCallback]
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
+        "noprogress": True,
     }
 
     if on_progress is not None:
@@ -139,30 +218,61 @@ def _build_ydl_options(job: DownloadJob, on_progress: Optional[ProgressCallback]
         )
         options["force_keyframes_at_cuts"] = True
 
-    ffmpeg_path = _bundled_ffmpeg_path()
+    if job.subtitles:
+        options.update(_subtitle_options())
+        # Sites that only offer .vtt get converted, so every subtitle file is an .srt.
+        options.setdefault("postprocessors", []).append(
+            {"key": "FFmpegSubtitlesConvertor", "format": "srt", "when": "before_dl"}
+        )
+
+    ffmpeg_path = _ffmpeg_path()
     if ffmpeg_path is not None:
         options["ffmpeg_location"] = ffmpeg_path
 
     return options
 
 
-def _bundled_ffmpeg_path() -> Optional[str]:
-    """Find ffmpeg where yt-dlp's PATH lookup would miss it.
+def subtitle_languages() -> list[str]:
+    """English plus the computer's own language, as yt-dlp patterns. "en" covers "en-US" and "en-GB"."""
+    languages = ["en"]
+    system_language = (locale.getlocale()[0] or "").split("_")[0].lower()
+    if len(system_language) in (2, 3) and system_language.isalpha() and system_language not in languages:
+        languages.append(system_language)
+    return [f"{lang}(-[A-Z]{{2}})?" for lang in languages]
 
-    Windows: prefer a copy bundled with the app.
-    macOS: an app opened from Finder gets a bare PATH without Homebrew's folders.
+
+def _subtitle_options() -> dict:
+    """Save subtitles as .srt files next to the video. Uploaded subtitles are preferred; YouTube's
+    automatic captions fill in for languages without them."""
+    return {
+        "writesubtitles": True,
+        "writeautomaticsub": True,
+        "subtitleslangs": subtitle_languages(),
+        "subtitlesformat": "srt/vtt/best",
+    }
+
+
+def _ffmpeg_path() -> Optional[str]:
+    """The ffmpeg for yt-dlp to use.
+
+    The imageio-ffmpeg package ships a ready-made ffmpeg for Windows and both kinds of Mac, and the
+    app builds bundle it, so people don't have to install ffmpeg themselves. Without it, fall back
+    to an installed ffmpeg. On macOS an app opened from Finder gets a bare PATH without Homebrew's
+    folders, so look there too.
     """
-    system = platform.system()
-    if system == "Windows":
-        candidates = [resource_path(os.path.join("assets", "win", "ffmpeg.exe"))]
-    elif system == "Darwin":
-        if shutil.which("ffmpeg"):
-            return None
-        candidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
-    else:
-        return None
+    try:
+        import imageio_ffmpeg
+        bundled = imageio_ffmpeg.get_ffmpeg_exe()
+        if bundled and os.path.isfile(bundled):
+            return bundled
+    except Exception:
+        pass
 
-    return next((c for c in candidates if os.path.isfile(c)), None)
+    if platform.system() == "Darwin" and not shutil.which("ffmpeg"):
+        for candidate in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
+            if os.path.isfile(candidate):
+                return candidate
+    return None
 
 
 def _video_format_string(job: DownloadJob) -> str:

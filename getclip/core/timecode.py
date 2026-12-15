@@ -13,3 +13,11 @@ def parse_timestamp(text: str) -> int:
     for n in numbers:
         seconds = seconds * 60 + n
     return seconds
+
+
+def format_timestamp(seconds: int) -> str:
+    """The reverse of parse_timestamp: 90 -> "1:30", 3723 -> "1:02:03"."""
+    seconds = int(seconds)
+    h, remainder = divmod(seconds, 3600)
+    m, s = divmod(remainder, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"

@@ -1,12 +1,7 @@
 # PyInstaller spec for the Windows build. Run on Windows: pyinstaller GetClip.win.spec
-import os
+# ffmpeg comes from the imageio-ffmpeg package; PyInstaller's hook for it bundles the binary.
 
-datas = [("assets/icon.png", "assets")]
-# Bundled by scripts/fetch_ffmpeg_windows.py; optional.
-if os.path.isfile("assets/win/ffmpeg.exe"):
-    datas.append(("assets/win/ffmpeg.exe", "assets/win"))
-
-a = Analysis(["main.py"], datas=datas)
+a = Analysis(["main.py"], datas=[("assets/icon.png", "assets")])
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

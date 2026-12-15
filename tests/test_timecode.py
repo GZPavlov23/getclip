@@ -1,6 +1,6 @@
 import pytest
 
-from getclip.core.timecode import parse_timestamp
+from getclip.core.timecode import format_timestamp, parse_timestamp
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -18,3 +18,10 @@ def test_parses_valid_timestamps(text, expected):
 def test_rejects_invalid_timestamps(text):
     with pytest.raises(ValueError):
         parse_timestamp(text)
+
+
+
+@pytest.mark.parametrize("seconds, text", [(0, "0:00"), (90, "1:30"), (635, "10:35"), (3723, "1:02:03")])
+def test_formats_seconds_and_round_trips(seconds, text):
+    assert format_timestamp(seconds) == text
+    assert parse_timestamp(text) == seconds

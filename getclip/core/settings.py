@@ -24,6 +24,8 @@ DEFAULT_SETTINGS = {
     "recent_folders": [],
     "history": [],
     "theme": "darkly",
+    "queue": [],
+    "preferences": {},
 }
 
 
@@ -74,3 +76,18 @@ def clear_history() -> None:
     settings = load_settings()
     settings["history"] = []
     save_settings(settings)
+
+
+def save_queue(items: list[dict]) -> None:
+    settings = load_settings()
+    settings["queue"] = items
+    save_settings(settings)
+
+
+def save_preferences(**preferences) -> dict:
+    """Merge the given choices (format, quality, ...) into the saved ones and return them all."""
+    settings = load_settings()
+    merged = {**settings.get("preferences", {}), **preferences}
+    settings["preferences"] = merged
+    save_settings(settings)
+    return merged

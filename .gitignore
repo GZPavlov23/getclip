@@ -7,6 +7,5 @@ build/
 dist/
 *.spec
 .pytest_cache/
-assets/win/
 !GetClip.win.spec
 !GetClip.mac.spec

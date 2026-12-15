@@ -10,10 +10,15 @@ from PIL import Image
 
 from getclip.core.config import APP_NAME, APP_VERSION, DEFAULT_OUTPUT_DIR, resource_path
 from getclip.core.models import DownloadJob, MediaFormat, Quality, QueueItem, QueueStatus
-from getclip.core.settings import load_settings, save_settings, add_recent_folder, add_history_entry, clear_history
-from getclip.core.timecode import parse_timestamp
+from getclip.core.errors import friendly_error
+from getclip.core.settings import (
+    load_settings, save_settings, add_recent_folder, add_history_entry, clear_history, save_preferences, save_queue,
+)
+from getclip.core.timecode import format_timestamp, parse_timestamp
 from getclip.core.url_utils import detect_source_type, is_supported_url, SOURCE_HINTS, SUPPORTED_SITES_MESSAGE
-from getclip.services.downloader import run_download, fetch_preview, reveal_in_file_manager, send_notification
+from getclip.services.downloader import (
+    DownloadCancelledError, describe_progress, fetch_preview, reveal_in_file_manager, run_download, send_notification,
+)
 from getclip.services.updater import check_for_update
 from getclip.ui.thumbnail import load_thumbnail
 
@@ -44,6 +49,12 @@ DANGER = ("#DC2626", "#F87171")
 
 PAGES = ("Download", "Queue", "History", "Settings")
 
+# Preview-card titles that aren't a video's real title, so never used to name a download.
+LOADING_TITLE = "Loading preview…"
+UNSUPPORTED_TITLE = "This site isn't supported"
+PREVIEW_FAILED_TITLE = "Couldn't load this video"
+PLACEHOLDER_TITLES = {LOADING_TITLE, UNSUPPORTED_TITLE, PREVIEW_FAILED_TITLE}
+
 
 class GetClipApp:
     def __init__(self, root: ctk.CTk):
@@ -67,27 +78,42 @@ class GetClipApp:
         self._last_downloaded_path = None
         self.preview_title_var = tk.StringVar(value="")
         self.preview_meta_var = tk.StringVar(value="")
-        self.format_var = tk.StringVar(value=MediaFormat.MP4.value)
-        self.quality_var = tk.StringVar(value=Quality.BEST.value)
+        # Format, quality, file name and subtitles start as they were for the last download.
+        prefs = self._settings.get("preferences", {})
+        self.format_var = tk.StringVar(value=prefs.get("format", MediaFormat.MP4.value))
+        self.quality_var = tk.StringVar(value=prefs.get("quality", Quality.BEST.value))
+        self.subtitles_var = tk.BooleanVar(value=prefs.get("subtitles", False))
         self.trim_var = tk.BooleanVar(value=False)
         self.start_var = tk.StringVar(value="0:00")
         self.end_var = tk.StringVar(value="")
 
         initial_folder = self._settings["recent_folders"][0] if self._settings["recent_folders"] else DEFAULT_OUTPUT_DIR
         self.output_dir_var = tk.StringVar(value=initial_folder)
-        self.filename_template_var = tk.StringVar(value="{title}")
+        self.filename_template_var = tk.StringVar(value=prefs.get("filename_template", "{title}"))
         self.status_var = tk.StringVar(value="Ready")
         self.dark_mode_var = tk.BooleanVar(value=ctk.get_appearance_mode() == "Dark")
         self.update_status_var = tk.StringVar(value="")
 
         self._debounce_id = None
         self._thumbnail_image = None
-        self.queue: list[QueueItem] = []
+        self._preview_duration = None   # seconds, for the link in the box, once its preview loads
+        self._autofilled_end = None     # the end time GetClip filled in, so it can be cleared again
+        self._cancel_event = None       # set to stop the running download or queue
+        self.queue: list[QueueItem] = self._load_saved_queue()
         self._busy = False
 
         self._build_layout()
         self._style_tables()
         self.url_var.trace_add("write", self._on_url_changed)
+
+    def _load_saved_queue(self) -> list[QueueItem]:
+        items = []
+        for data in self._settings.get("queue", []):
+            try:
+                items.append(QueueItem.from_dict(data))
+            except (KeyError, ValueError, TypeError):
+                pass  # skip an entry from an older or damaged settings file
+        return items
 
     # ---------- layout ----------
 
@@ -184,7 +210,8 @@ class GetClipApp:
         options = {"height": 38, "font": self.font_label, **options}
         return ctk.CTkButton(
             parent, text=text, command=command, corner_radius=8,
-            fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#FFFFFF", **options,
+            fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color="#FFFFFF", text_color_disabled=MUTED,
+            **options,
         )
 
     def _field_label(self, parent, text, row):
@@ -249,6 +276,7 @@ class GetClipApp:
             tree.tag_configure("downloading", foreground=ACCENT[i])
             tree.tag_configure("done", foreground=SUCCESS[i])
             tree.tag_configure("failed", foreground=DANGER[i])
+            tree.tag_configure("cancelled", foreground=MUTED[i])
 
     # ---------- download page ----------
 
@@ -319,7 +347,7 @@ class GetClipApp:
             fg_color=SEGMENT_BG, unselected_color=SEGMENT_BG, unselected_hover_color=SEGMENT_BG,
             selected_color=SEGMENT_SELECTED, selected_hover_color=SEGMENT_SELECTED, text_color=TEXT,
         )
-        self.format_switch.set("MP4")
+        self.format_switch.set(self.format_var.get().upper())
         self.format_switch.pack(side="left")
         ctk.CTkLabel(format_row, text="Quality", font=self.font_label, text_color=TEXT).pack(side="left", padx=(28, 12))
         self.quality_menu = ctk.CTkOptionMenu(
@@ -328,21 +356,30 @@ class GetClipApp:
             fg_color=FIELD_BG, button_color=FIELD_BG, button_hover_color=NAV_HOVER, text_color=TEXT,
         )
         self.quality_menu.pack(side="left")
+        if self.format_var.get() == MediaFormat.MP3.value:
+            self.quality_menu.configure(state="disabled")
 
-        self._field_label(card, "Trim", 1)
+        self._field_label(card, "Extras", 1)
+        extras = ctk.CTkFrame(card, fg_color="transparent")
+        extras.grid(row=1, column=1, sticky="w", padx=(0, 22), pady=(18, 0))
         ctk.CTkSwitch(
-            card, text="Only download part of the video", variable=self.trim_var,
+            extras, text="Trim to part of the video", variable=self.trim_var,
             command=self._on_trim_toggled, font=self.font_body, text_color=TEXT, progress_color=ACCENT,
-        ).grid(row=1, column=1, sticky="w", padx=(0, 22), pady=(18, 0))
+        ).pack(side="left")
+        ctk.CTkSwitch(
+            extras, text="Subtitles (.srt)", variable=self.subtitles_var,
+            font=self.font_body, text_color=TEXT, progress_color=ACCENT,
+        ).pack(side="left", padx=(28, 0))
 
         self.trim_row = ctk.CTkFrame(card, fg_color="transparent")
         self.trim_row.grid(row=2, column=1, sticky="w", padx=(0, 22), pady=(10, 0))
         self._entry(self.trim_row, self.start_var, width=100, justify="center").pack(side="left")
         ctk.CTkLabel(self.trim_row, text="to", font=self.font_body, text_color=MUTED).pack(side="left", padx=10)
         self._entry(self.trim_row, self.end_var, width=100, justify="center").pack(side="left")
-        ctk.CTkLabel(
+        self.trim_hint_label = ctk.CTkLabel(
             self.trim_row, text="Like 1:30 or 1:02:03", font=self.font_small, text_color=MUTED,
-        ).pack(side="left", padx=(14, 0))
+        )
+        self.trim_hint_label.pack(side="left", padx=(14, 0))
         self.trim_row.grid_remove()
 
         self._field_label(card, "Save to", 3)
@@ -369,10 +406,27 @@ class GetClipApp:
     # ---------- queue page ----------
 
     def _build_queue_page(self, page):
-        self._page_header(page, "Queue", "Videos added here download one after another.")
+        self._page_header(page, "Queue", "Videos added here download one after another. The queue is kept when you quit.")
+
+        toolbar = ctk.CTkFrame(page, fg_color="transparent")
+        toolbar.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        self.queue_edit_buttons = []
+        for text, command, side in (
+            ("Move up", lambda: self._move_queue_item(-1), "left"),
+            ("Move down", lambda: self._move_queue_item(1), "left"),
+            ("Remove", self._remove_queue_item, "left"),
+            ("Clear finished", self._clear_finished, "right"),
+            ("Retry failed", self._retry_failed, "right"),
+        ):
+            button = self._secondary_button(toolbar, text, command, width=0, height=34)
+            button.pack(side=side, padx=(0, 8) if side == "left" else (8, 0))
+            self.queue_edit_buttons.append(button)
+
         self.queue_tree, self.queue_empty_label = self._table(
             page, ("label", "format", "status"), ("Video", "Format", "Status"), (420, 90, 130),
         )
+        self.queue_tree.configure(selectmode="browse")
+        self.queue_tree.bind("<<TreeviewSelect>>", self._on_queue_selection)
         self.start_queue_btn = self._primary_button(page, "Start queue", self._start_queue, height=44)
         self.start_queue_btn.grid(row=3, column=0, sticky="ew")
         self._refresh_queue_view()
@@ -530,7 +584,7 @@ class GetClipApp:
             bar, height=6, corner_radius=3, progress_color=ACCENT, fg_color=CARD_BORDER,
         )
         self.progress.set(0)
-        self.progress.grid(row=0, column=0, columnspan=3, sticky="ew", pady=(0, 10))
+        self.progress.grid(row=0, column=0, columnspan=4, sticky="ew", pady=(0, 10))
         self.progress.grid_remove()  # shown once a download starts
 
         ctk.CTkLabel(bar, textvariable=self.status_var, font=self.font_body, text_color=MUTED, anchor="w").grid(
@@ -543,6 +597,7 @@ class GetClipApp:
         self.copy_path_btn = ctk.CTkButton(bar, text="Copy path", command=self._copy_last_path, **link_style)
         self.show_in_finder_btn = ctk.CTkButton(bar, text=REVEAL_LABEL, command=self._show_last_in_finder, **link_style)
         self._set_result_links_visible(False)
+        self.cancel_btn = self._secondary_button(bar, "Cancel", self._cancel, text_color=DANGER, width=90, height=30)
 
     def _set_result_links_visible(self, visible: bool):
         if visible:
@@ -568,8 +623,22 @@ class GetClipApp:
     def _on_trim_toggled(self):
         if self.trim_var.get():
             self.trim_row.grid()
+            self._autofill_trim_end()
         else:
             self.trim_row.grid_remove()
+
+    def _autofill_trim_end(self):
+        """Once the video's length is known, start the end time there so only the start needs typing."""
+        if self.trim_var.get() and self._preview_duration and not self.end_var.get().strip():
+            self._autofilled_end = format_timestamp(self._preview_duration)
+            self.end_var.set(self._autofilled_end)
+
+    def _update_trim_hint(self):
+        if self._preview_duration:
+            text = f"The video is {format_timestamp(self._preview_duration)} long"
+        else:
+            text = "Like 1:30 or 1:02:03"
+        self.trim_hint_label.configure(text=text)
 
     def _choose_output_dir(self):
         chosen = filedialog.askdirectory(parent=self.root)
@@ -593,6 +662,11 @@ class GetClipApp:
         self.preview_meta_var.set("")
         self.thumbnail_label.configure(image=None)
         self._thumbnail_image = None
+        self._preview_duration = None
+        if self._autofilled_end is not None and self.end_var.get() == self._autofilled_end:
+            self.end_var.set("")  # it was the previous video's length
+        self._autofilled_end = None
+        self._update_trim_hint()
 
         url = self.url_var.get().strip()
         if not url:
@@ -602,11 +676,11 @@ class GetClipApp:
         self.preview_card.grid()
         self._debounce_id = None
         if not is_supported_url(url):
-            self.preview_title_var.set("This site isn't supported")
+            self.preview_title_var.set(UNSUPPORTED_TITLE)
             self.preview_meta_var.set(SUPPORTED_SITES_MESSAGE)
             return
 
-        self.preview_title_var.set("Loading preview…")
+        self.preview_title_var.set(LOADING_TITLE)
         self._debounce_id = self.root.after(PREVIEW_DEBOUNCE_MS, lambda: self._start_preview_fetch(url))
 
     def _start_preview_fetch(self, url: str):
@@ -623,24 +697,28 @@ class GetClipApp:
                 except Exception:
                     pass  # a missing thumbnail shouldn't hide the title
             meta = self._format_duration(preview.duration_seconds)
-            self.root.after(0, lambda: self._show_preview(url, preview.title, meta, thumbnail))
-        except Exception:
-            self.root.after(0, lambda: self._show_preview_failed(url))
+            self.root.after(0, lambda: self._show_preview(url, preview.title, meta, thumbnail, preview.duration_seconds))
+        except Exception as e:
+            self.root.after(0, lambda err=str(e): self._show_preview_failed(url, err))
 
-    def _show_preview(self, url: str, title: str, meta: str, thumbnail):
+    def _show_preview(self, url: str, title: str, meta: str, thumbnail, duration=None):
         if self.url_var.get().strip() != url:
             return  # the link changed while this was loading
 
         self.preview_title_var.set(title)
         self.preview_meta_var.set(meta)
+        self._preview_duration = int(duration) if duration else None
+        self._update_trim_hint()
+        self._autofill_trim_end()
 
         if thumbnail is not None:
             self._thumbnail_image = ctk.CTkImage(light_image=thumbnail, dark_image=thumbnail, size=THUMB_SIZE)
             self.thumbnail_label.configure(image=self._thumbnail_image)
 
-    def _show_preview_failed(self, url: str):
+    def _show_preview_failed(self, url: str, error: str):
         if self.url_var.get().strip() == url:
-            self.preview_title_var.set("Couldn't load a preview for this link.")
+            self.preview_title_var.set(PREVIEW_FAILED_TITLE)
+            self.preview_meta_var.set(friendly_error(error))
 
     @staticmethod
     def _format_duration(seconds) -> str:
@@ -675,6 +753,7 @@ class GetClipApp:
         label = self._current_label(job)
         self.url_var.set("")
 
+        self._cancel_event = threading.Event()
         self._set_busy(True)
         self._set_result_links_visible(False)
         self.status_var.set(f"Starting: {label}")
@@ -686,10 +765,14 @@ class GetClipApp:
 
     def _run_single_download(self, job: DownloadJob, label: str):
         try:
-            path = run_download(job, on_progress=lambda d: self._handle_single_progress(label, d))
+            path = run_download(
+                job, on_progress=lambda d: self._handle_single_progress(label, d), cancel_event=self._cancel_event,
+            )
             self.root.after(0, lambda: self._on_single_download_finished(label, job, path))
+        except DownloadCancelledError:
+            self.root.after(0, self._on_single_download_cancelled)
         except Exception as e:
-            self.root.after(0, lambda: self._on_single_download_failed(str(e)))
+            self.root.after(0, lambda err=str(e): self._on_single_download_failed(err))
 
     @staticmethod
     def _percent_from(progress_data: dict) -> float:
@@ -702,13 +785,14 @@ class GetClipApp:
     def _handle_single_progress(self, label: str, progress_data: dict):
         if progress_data["status"] == "downloading":
             percent = self._percent_from(progress_data)
-            self.root.after(0, lambda p=percent: self._update_single_progress(label, p))
+            detail = describe_progress(progress_data)
+            self.root.after(0, lambda p=percent, d=detail: self._update_single_progress(label, p, d))
         elif progress_data["status"] == "finished":
             self.root.after(0, lambda: self.status_var.set(f"Converting: {label}"))
 
-    def _update_single_progress(self, label: str, percent: float):
+    def _update_single_progress(self, label: str, percent: float, detail: str = ""):
         self.progress.set(percent / 100)
-        self.status_var.set(f"{label} — {percent:.0f}%")
+        self.status_var.set(f"{label} — {percent:.0f}%" + (f" · {detail}" if detail else ""))
 
     def _on_single_download_finished(self, label: str, job: DownloadJob, path: str):
         self.progress.set(1)
@@ -729,7 +813,18 @@ class GetClipApp:
         self.status_var.set("Download failed")
         self.progress.grid_remove()
         self._set_busy(False)
-        messagebox.showerror("Download failed", error_message, parent=self.root)
+        messagebox.showerror("Download failed", friendly_error(error_message), parent=self.root)
+
+    def _on_single_download_cancelled(self):
+        self.status_var.set("Download cancelled")
+        self.progress.grid_remove()
+        self._set_busy(False)
+
+    def _cancel(self):
+        if self._cancel_event is not None:
+            self._cancel_event.set()
+            self.status_var.set("Cancelling…")
+            self.cancel_btn.configure(state="disabled")
 
     def _show_last_in_finder(self):
         if self._last_downloaded_path:
@@ -744,12 +839,24 @@ class GetClipApp:
     def _set_busy(self, busy: bool):
         self._busy = busy
         state = "disabled" if busy else "normal"
-        self.download_now_btn.configure(state=state, text="Downloading…" if busy else "Download")
-        self.start_queue_btn.configure(state=state)
+        # Grey out the blue buttons, so they don't look pressable while a download runs.
+        primary_colour = NAV_ACTIVE if busy else ACCENT
+        self.download_now_btn.configure(
+            state=state, text="Downloading…" if busy else "Download", fg_color=primary_colour,
+        )
+        self.start_queue_btn.configure(state=state, fg_color=primary_colour)
+        # The queue can't be rearranged while it's being worked through.
+        for button in self.queue_edit_buttons:
+            button.configure(state=state)
+        if busy:
+            self.cancel_btn.configure(state="normal")
+            self.cancel_btn.grid(row=1, column=3, padx=(8, 0))
+        else:
+            self.cancel_btn.grid_remove()
 
     def _current_label(self, job: DownloadJob) -> str:
         title = self.preview_title_var.get().strip()
-        if title in ("Loading preview…", "Couldn't load a preview for this link."):
+        if title in PLACEHOLDER_TITLES:
             title = ""
         label = title or job.url
         if len(label) > 55:
@@ -770,6 +877,52 @@ class GetClipApp:
         )
         pending = sum(1 for item in self.queue if item.status == QueueStatus.PENDING)
         self.nav_buttons["Queue"].configure(text=f"Queue  ·  {pending}" if pending else "Queue")
+        save_queue([item.to_dict() for item in self.queue])
+
+    def _selected_queue_index(self):
+        selected = self.queue_tree.selection()
+        return int(selected[0]) if selected else None
+
+    def _select_queue_row(self, index: int):
+        if 0 <= index < len(self.queue):
+            self.queue_tree.selection_set(str(index))
+            self.queue_tree.see(str(index))
+
+    def _on_queue_selection(self, event=None):
+        index = self._selected_queue_index()
+        if index is not None and self.queue[index].error:
+            self.status_var.set(f"Why it failed: {friendly_error(self.queue[index].error)}")
+
+    def _move_queue_item(self, delta: int):
+        index = self._selected_queue_index()
+        if index is None or not 0 <= index + delta < len(self.queue):
+            return
+        self.queue[index], self.queue[index + delta] = self.queue[index + delta], self.queue[index]
+        self._refresh_queue_view()
+        self._select_queue_row(index + delta)
+
+    def _remove_queue_item(self):
+        index = self._selected_queue_index()
+        if index is None:
+            self.status_var.set("Select a video in the queue first")
+            return
+        del self.queue[index]
+        self._refresh_queue_view()
+        self._select_queue_row(min(index, len(self.queue) - 1))
+
+    def _retry_failed(self):
+        retried = 0
+        for item in self.queue:
+            if item.status in (QueueStatus.FAILED, QueueStatus.CANCELLED):
+                item.status, item.error = QueueStatus.PENDING, None
+                retried += 1
+        self._refresh_queue_view()
+        self.status_var.set(f"{retried} video{'s' if retried != 1 else ''} will be tried again" if retried
+                            else "Nothing to retry")
+
+    def _clear_finished(self):
+        self.queue = [item for item in self.queue if item.status != QueueStatus.DONE]
+        self._refresh_queue_view()
 
     def _build_job_from_inputs(self) -> DownloadJob | None:
         url = self.url_var.get().strip()
@@ -806,8 +959,20 @@ class GetClipApp:
             if end_seconds <= start_seconds:
                 messagebox.showerror("Invalid range", "The end time must be after the start time.", parent=self.root)
                 return None
+            if self._preview_duration and end_seconds > self._preview_duration:
+                messagebox.showerror(
+                    "Past the end of the video",
+                    f"The video is only {format_timestamp(self._preview_duration)} long. "
+                    "Choose an end time before that.",
+                    parent=self.root,
+                )
+                return None
 
         self._update_recent_folders(self.output_dir_var.get())
+        self._settings["preferences"] = save_preferences(
+            format=self.format_var.get(), quality=self.quality_var.get(),
+            filename_template=self.filename_template_var.get(), subtitles=self.subtitles_var.get(),
+        )
 
         return DownloadJob(
             url=url,
@@ -817,6 +982,7 @@ class GetClipApp:
             start_seconds=start_seconds,
             end_seconds=end_seconds,
             filename_template=self.filename_template_var.get(),
+            subtitles=self.subtitles_var.get(),
         )
 
     def _start_queue(self):
@@ -829,6 +995,7 @@ class GetClipApp:
             messagebox.showinfo("Queue is empty", "Add at least one video to the queue first.", parent=self.root)
             return
 
+        self._cancel_event = threading.Event()
         self._set_busy(True)
         self._set_result_links_visible(False)
         self.progress.set(0)
@@ -851,8 +1018,13 @@ class GetClipApp:
                 path = run_download(
                     item.job,
                     on_progress=lambda d, i=item, c=completed, t=total: self._handle_queue_progress(i, c, t, d),
+                    cancel_event=self._cancel_event,
                 )
                 self.root.after(0, lambda i=item, p=path: self._mark_item_done(i, p))
+            except DownloadCancelledError:
+                self.root.after(0, lambda i=item: self._mark_item_cancelled(i))
+                self.root.after(0, lambda: self._on_queue_finished(cancelled=True))
+                return
             except Exception as e:
                 self.root.after(0, lambda i=item, err=str(e): self._mark_item_failed(i, err))
 
@@ -867,13 +1039,14 @@ class GetClipApp:
     def _handle_queue_progress(self, item: QueueItem, completed: int, total: int, progress_data: dict):
         if progress_data["status"] == "downloading":
             percent = self._percent_from(progress_data)
-            self.root.after(0, lambda p=percent: self._update_progress(p, item.label, completed, total))
+            detail = describe_progress(progress_data)
+            self.root.after(0, lambda p=percent, d=detail: self._update_progress(p, item.label, completed, total, d))
         elif progress_data["status"] == "finished":
             self.root.after(0, lambda: self.status_var.set(f"[{completed}/{total}] Converting: {item.label}"))
 
-    def _update_progress(self, percent: float, label: str, completed: int, total: int):
+    def _update_progress(self, percent: float, label: str, completed: int, total: int, detail: str = ""):
         self.progress.set(percent / 100)
-        self.status_var.set(f"[{completed}/{total}] {label} — {percent:.0f}%")
+        self.status_var.set(f"[{completed}/{total}] {label} — {percent:.0f}%" + (f" · {detail}" if detail else ""))
 
     def _mark_item_done(self, item: QueueItem, path: str = ""):
         item.status = QueueStatus.DONE
@@ -892,16 +1065,24 @@ class GetClipApp:
         item.error = error
         self._refresh_queue_view()
 
-    def _on_queue_finished(self):
+    def _mark_item_cancelled(self, item: QueueItem):
+        item.status = QueueStatus.CANCELLED
+        self._refresh_queue_view()
+
+    def _on_queue_finished(self, cancelled: bool = False):
         self._set_busy(False)
         self.progress.set(1)
         if self._last_downloaded_path:
             self._set_result_links_visible(True)
+        if cancelled:
+            self.progress.grid_remove()
+            self.status_var.set("Queue stopped. Use “Retry failed” to try the cancelled video again.")
+            return
 
         failed = [item for item in self.queue if item.status == QueueStatus.FAILED]
         if failed:
             self.status_var.set(f"Queue finished with {len(failed)} error(s)")
-            names = "\n".join(item.label for item in failed)
+            names = "\n\n".join(f"{item.label}\n{friendly_error(item.error or '')}" for item in failed)
             messagebox.showerror("Some downloads failed", f"These failed to download:\n\n{names}", parent=self.root)
             send_notification("GetClip", f"Queue finished with {len(failed)} error(s)")
         else:
