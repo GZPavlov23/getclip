@@ -1,5 +1,6 @@
 import os
 import platform
+import shutil
 import subprocess
 from typing import Callable, Optional
 
@@ -127,12 +128,22 @@ def _build_ydl_options(job: DownloadJob, on_progress: Optional[ProgressCallback]
 
 
 def _bundled_ffmpeg_path() -> Optional[str]:
-    """On Windows, yt-dlp can't assume ffmpeg is on PATH, so prefer a copy bundled with the app."""
-    if platform.system() != "Windows":
+    """Find ffmpeg where yt-dlp's PATH lookup would miss it.
+
+    Windows: prefer a copy bundled with the app.
+    macOS: an app opened from Finder gets a bare PATH without Homebrew's folders.
+    """
+    system = platform.system()
+    if system == "Windows":
+        candidates = [resource_path(os.path.join("assets", "win", "ffmpeg.exe"))]
+    elif system == "Darwin":
+        if shutil.which("ffmpeg"):
+            return None
+        candidates = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
+    else:
         return None
 
-    candidate = resource_path(os.path.join("assets", "win", "ffmpeg.exe"))
-    return candidate if os.path.isfile(candidate) else None
+    return next((c for c in candidates if os.path.isfile(c)), None)
 
 
 def _video_format_string(job: DownloadJob) -> str:
