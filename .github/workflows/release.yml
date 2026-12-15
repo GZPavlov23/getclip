@@ -49,6 +49,12 @@ jobs:
             if (-not (Test-Path "$app\$file")) { throw "Not installed: $file" }
           }
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\GetClip.lnk")) { throw "No Start menu shortcut" }
+          # Install again the way an in-app update does; GetClip should open by itself afterwards.
+          Start-Process dist\GetClip-Setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/relaunch=1" -Wait
+          Start-Sleep -Seconds 10
+          if (-not (Get-Process GetClip -ErrorAction SilentlyContinue)) { throw "GetClip didn't reopen after updating" }
+          Stop-Process -Name GetClip -Force
+          Start-Sleep -Seconds 2
           Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
           Start-Sleep -Seconds 5
           if (Test-Path "$app\GetClip.exe") { throw "Uninstalling left GetClip.exe behind" }
