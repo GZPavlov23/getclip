@@ -3,7 +3,7 @@ import os
 import platform
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, ttk
 
 import customtkinter as ctk
 from PIL import Image
@@ -143,6 +143,7 @@ class GetClipApp:
             self.pages[name] = page
 
         self._build_status_bar(content)
+        self._build_banner(content)
         self._show_page("Download")
 
     def _build_sidebar(self):
@@ -479,7 +480,7 @@ class GetClipApp:
         if path:
             reveal_in_file_manager(path)
         else:
-            messagebox.showinfo("Not available", "This entry doesn't have a saved file path.", parent=self.root)
+            self.show_message("No saved file location", "This download is from before GetClip kept track of where files went.")
 
     def _clear_history(self):
         clear_history()
@@ -572,6 +573,68 @@ class GetClipApp:
             self.update_status_var.set(f"New version available: v{latest_version} — {release_url}")
         else:
             self.update_status_var.set("You're up to date.")
+
+    # ---------- in-window messages ----------
+
+    def _build_banner(self, parent):
+        """A message card that floats over the top of the page, used instead of pop-up dialogs."""
+        self.banner = ctk.CTkFrame(
+            parent, fg_color=CARD_BG, border_color=CARD_BORDER, border_width=1, corner_radius=12,
+        )
+        self.banner.grid_columnconfigure(1, weight=1)
+        self.banner_stripe = ctk.CTkFrame(self.banner, width=5, height=10, corner_radius=3, fg_color=ACCENT)
+        self.banner_stripe.grid(row=0, column=0, rowspan=2, sticky="ns", padx=(12, 14), pady=12)
+        self.banner_title = ctk.CTkLabel(self.banner, text="", font=self.font_label, text_color=TEXT, anchor="w")
+        self.banner_title.grid(row=0, column=1, sticky="ew", pady=(12, 0))
+        self.banner_text = ctk.CTkLabel(
+            self.banner, text="", font=self.font_body, text_color=MUTED, anchor="w", justify="left", wraplength=520,
+        )
+        self.banner_text.grid(row=1, column=1, sticky="ew", pady=(2, 12))
+        self.banner_action = self._secondary_button(self.banner, "", None, width=0, height=32)
+        ctk.CTkButton(
+            self.banner, text="✕", width=32, height=32, corner_radius=8, fg_color="transparent",
+            hover_color=NAV_HOVER, text_color=MUTED, font=self.font_body, command=self.hide_message,
+        ).grid(row=0, column=3, rowspan=2, padx=(6, 10))
+        self._banner_timer = None
+
+    def show_message(self, title: str, text: str = "", kind: str = "info", action=None, timeout_ms=None):
+        """Show a message at the top of the window.
+
+        kind is "info", "success" or "error". Errors stay until closed; the others go away after
+        a few seconds. action is an optional (button label, callback) pair.
+        """
+        self.banner_stripe.configure(fg_color={"error": DANGER, "success": SUCCESS}.get(kind, ACCENT))
+        self.banner_title.configure(text=title)
+        if text:
+            self.banner_text.configure(text=text)
+            self.banner_text.grid()
+            self.banner_title.grid_configure(pady=(12, 0))
+        else:
+            self.banner_text.grid_remove()
+            self.banner_title.grid_configure(pady=12)
+        if action:
+            label, callback = action
+            self.banner_action.configure(text=label, command=lambda: (self.hide_message(), callback()))
+            self.banner_action.grid(row=0, column=2, rowspan=2, padx=(12, 0))
+        else:
+            self.banner_action.grid_remove()
+
+        if self._banner_timer is not None:
+            self.root.after_cancel(self._banner_timer)
+            self._banner_timer = None
+        if timeout_ms is None and kind != "error":
+            timeout_ms = 5000
+        if timeout_ms:
+            self._banner_timer = self.root.after(timeout_ms, self.hide_message)
+
+        self.banner.place(relx=0.5, y=14, anchor="n", relwidth=0.88)
+        self.banner.lift()
+
+    def hide_message(self):
+        if self._banner_timer is not None:
+            self.root.after_cancel(self._banner_timer)
+            self._banner_timer = None
+        self.banner.place_forget()
 
     # ---------- status bar ----------
 
@@ -739,11 +802,16 @@ class GetClipApp:
         self.queue.append(QueueItem(job=job, label=self._current_label(job)))
         self._refresh_queue_view()
         self.url_var.set("")
-        self.status_var.set(f"Added to queue ({len(self.queue)} item{'s' if len(self.queue) != 1 else ''})")
+        count = len(self.queue)
+        self.status_var.set(f"Added to queue ({count} item{'s' if count != 1 else ''})")
+        self.show_message(
+            "Added to the queue", self.queue[-1].label, kind="success", timeout_ms=3000,
+            action=("Show queue", lambda: self._show_page("Queue")),
+        )
 
     def _download_now(self):
         if self._busy:
-            messagebox.showinfo("Busy", "Wait for the current download to finish first.", parent=self.root)
+            self.show_message("A download is already running", "Wait for it to finish, or press Cancel.")
             return
 
         job = self._build_job_from_inputs()
@@ -752,7 +820,10 @@ class GetClipApp:
 
         label = self._current_label(job)
         self.url_var.set("")
+        self._start_single_download(job, label)
 
+    def _start_single_download(self, job: DownloadJob, label: str):
+        self.hide_message()
         self._cancel_event = threading.Event()
         self._set_busy(True)
         self._set_result_links_visible(False)
@@ -772,7 +843,7 @@ class GetClipApp:
         except DownloadCancelledError:
             self.root.after(0, self._on_single_download_cancelled)
         except Exception as e:
-            self.root.after(0, lambda err=str(e): self._on_single_download_failed(err))
+            self.root.after(0, lambda err=str(e): self._on_single_download_failed(err, job, label))
 
     @staticmethod
     def _percent_from(progress_data: dict) -> float:
@@ -801,6 +872,7 @@ class GetClipApp:
         self._set_result_links_visible(True)
         self._set_busy(False)
         send_notification("GetClip", f"Finished: {label}")
+        self.show_message("Download finished", label, kind="success", action=(REVEAL_LABEL, self._show_last_in_finder))
         add_history_entry({
             "title": label,
             "format": job.media_format.value.upper(),
@@ -809,11 +881,14 @@ class GetClipApp:
         })
         self._refresh_history_view(self.history_search.get())
 
-    def _on_single_download_failed(self, error_message: str):
+    def _on_single_download_failed(self, error_message: str, job: DownloadJob, label: str):
         self.status_var.set("Download failed")
         self.progress.grid_remove()
         self._set_busy(False)
-        messagebox.showerror("Download failed", friendly_error(error_message), parent=self.root)
+        self.show_message(
+            "Download failed", friendly_error(error_message), kind="error",
+            action=("Try again", lambda: self._start_single_download(job, label)),
+        )
 
     def _on_single_download_cancelled(self):
         self.status_var.set("Download cancelled")
@@ -927,21 +1002,21 @@ class GetClipApp:
     def _build_job_from_inputs(self) -> DownloadJob | None:
         url = self.url_var.get().strip()
         if not url:
-            messagebox.showerror("Missing link", "Paste a link first.", parent=self.root)
+            self.show_message("Paste a link first", "Copy a video's link, then click Paste.", kind="error")
             self.url_entry.focus_set()
             return None
 
         if not is_supported_url(url):
-            messagebox.showerror("Site not supported", SUPPORTED_SITES_MESSAGE, parent=self.root)
+            self.show_message("This site isn't supported", SUPPORTED_SITES_MESSAGE, kind="error")
             return None
 
         try:
             os.makedirs(self.output_dir_var.get(), exist_ok=True)
         except OSError as e:
-            messagebox.showerror(
-                "Save folder unavailable",
-                f"Can't access the save folder:\n{self.output_dir_var.get()}\n\n({e})\n\nIs the drive connected?",
-                parent=self.root,
+            self.show_message(
+                "Can't save to that folder",
+                f"{self.output_dir_var.get()} isn't available. If it's on an external drive, check it's connected.",
+                kind="error", action=("Choose folder", self._choose_output_dir),
             )
             return None
 
@@ -952,19 +1027,16 @@ class GetClipApp:
                 start_seconds = parse_timestamp(self.start_var.get() or "0")
                 end_seconds = parse_timestamp(self.end_var.get())
             except ValueError:
-                messagebox.showerror(
-                    "Invalid time", "Enter trim times like 1:30 or 1:02:03.", parent=self.root,
-                )
+                self.show_message("Check the trim times", "Type them like 1:30 or 1:02:03.", kind="error")
                 return None
             if end_seconds <= start_seconds:
-                messagebox.showerror("Invalid range", "The end time must be after the start time.", parent=self.root)
+                self.show_message("Check the trim times", "The end time must be after the start time.", kind="error")
                 return None
             if self._preview_duration and end_seconds > self._preview_duration:
-                messagebox.showerror(
-                    "Past the end of the video",
-                    f"The video is only {format_timestamp(self._preview_duration)} long. "
-                    "Choose an end time before that.",
-                    parent=self.root,
+                self.show_message(
+                    "Check the trim times",
+                    f"The video is only {format_timestamp(self._preview_duration)} long. Choose an end time before that.",
+                    kind="error",
                 )
                 return None
 
@@ -987,12 +1059,12 @@ class GetClipApp:
 
     def _start_queue(self):
         if self._busy:
-            messagebox.showinfo("Busy", "Wait for the current download to finish first.", parent=self.root)
+            self.show_message("A download is already running", "Wait for it to finish, or press Cancel.")
             return
 
         pending = [item for item in self.queue if item.status == QueueStatus.PENDING]
         if not pending:
-            messagebox.showinfo("Queue is empty", "Add at least one video to the queue first.", parent=self.root)
+            self.show_message("Nothing to download", "Add videos with “Add to queue” on the Download page, or retry failed ones.")
             return
 
         self._cancel_event = threading.Event()
@@ -1082,11 +1154,16 @@ class GetClipApp:
         failed = [item for item in self.queue if item.status == QueueStatus.FAILED]
         if failed:
             self.status_var.set(f"Queue finished with {len(failed)} error(s)")
-            names = "\n\n".join(f"{item.label}\n{friendly_error(item.error or '')}" for item in failed)
-            messagebox.showerror("Some downloads failed", f"These failed to download:\n\n{names}", parent=self.root)
-            send_notification("GetClip", f"Queue finished with {len(failed)} error(s)")
+            count = len(failed)
+            self.show_message(
+                f"{count} download{'s' if count != 1 else ''} failed",
+                "Click a failed video on the Queue page to see why, or retry it.", kind="error",
+                action=("Show queue", lambda: self._show_page("Queue")),
+            )
+            send_notification("GetClip", f"Queue finished with {count} error(s)")
         else:
             self.status_var.set("Queue finished")
+            self.show_message("Queue finished", "All downloads are done.", kind="success")
             send_notification("GetClip", "Queue finished — all downloads complete")
 
 
