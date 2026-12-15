@@ -32,6 +32,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt pyinstaller
+      - name: Check a video title can't run as a command in notifications
+        run: python -c "import os, subprocess; from getclip.services.downloader import notification_command as n; c, e = n('Windows', 'GetClip', 'Finished: x\u2019; New-Item injected.txt; #'); r = subprocess.run(c, env={**os.environ, **e}); assert r.returncode == 0, r; assert not os.path.exists('injected.txt'), 'the title ran as a command'"
       - run: pyinstaller GetClip.win.spec
       - name: Build the installer
         shell: pwsh

@@ -37,28 +37,50 @@ PLACEHOLDER_MAP = {
     "{date}": "%(upload_date)s",
 }
 
-def send_notification(title: str, message: str) -> None:
-    system = platform.system()
+# The notification scripts never contain the title or message themselves: those can include
+# a video's title, which its uploader chooses. Pasting it into script text would let a crafted
+# title end the quoted string and run commands (PowerShell even treats curly quotes as quotes).
+# Instead the text goes in as data: arguments for AppleScript, environment variables for PowerShell.
+MAC_NOTIFICATION_SCRIPT = [
+    "on run argv",
+    "display notification (item 2 of argv) with title (item 1 of argv)",
+    "end run",
+]
+WINDOWS_NOTIFICATION_SCRIPT = (
+    "Add-Type -AssemblyName System.Windows.Forms; "
+    "$n = New-Object System.Windows.Forms.NotifyIcon; "
+    "$n.Icon = [System.Drawing.SystemIcons]::Information; "
+    "$n.Visible = $true; "
+    "$n.ShowBalloonTip(5000, $env:GETCLIP_NOTIFY_TITLE, $env:GETCLIP_NOTIFY_MESSAGE, "
+    "[System.Windows.Forms.ToolTipIcon]::Info); "
+    "Start-Sleep -Seconds 6; $n.Dispose()"
+)
 
+
+def notification_command(system: str, title: str, message: str) -> tuple[list[str], dict | None]:
+    """The command that shows a notification, and any extra environment it needs."""
     if system == "Darwin":
-        safe_title = title.replace('"', "'")
-        safe_message = message.replace('"', "'")
-        script = f'display notification "{safe_message}" with title "{safe_title}"'
-        subprocess.run(["osascript", "-e", script])
-    elif system == "Windows":
-        safe_title = title.replace("'", "''")
-        safe_message = message.replace("'", "''")
-        ps_script = (
-            "Add-Type -AssemblyName System.Windows.Forms; "
-            "$n = New-Object System.Windows.Forms.NotifyIcon; "
-            "$n.Icon = [System.Drawing.SystemIcons]::Information; "
-            "$n.Visible = $true; "
-            f"$n.ShowBalloonTip(3000, '{safe_title}', '{safe_message}', "
-            "[System.Windows.Forms.ToolTipIcon]::Info)"
-        )
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps_script])
-    elif system == "Linux":
-        subprocess.run(["notify-send", title, message])
+        command = ["osascript"]
+        for line in MAC_NOTIFICATION_SCRIPT:
+            command += ["-e", line]
+        return command + ["--", title, message], None
+    if system == "Windows":
+        command = ["powershell", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_NOTIFICATION_SCRIPT]
+        return command, {"GETCLIP_NOTIFY_TITLE": title, "GETCLIP_NOTIFY_MESSAGE": message}
+    return ["notify-send", "--", title, message], None
+
+
+def send_notification(title: str, message: str) -> None:
+    command, extra_env = notification_command(platform.system(), title, message)
+    options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if extra_env:
+        options["env"] = {**os.environ, **extra_env}
+    if platform.system() == "Windows":
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW  # no console window flashing up
+    try:
+        subprocess.Popen(command, **options)  # don't make the window wait for the notification
+    except OSError:
+        pass  # a missing notification tool shouldn't stop anything else
 
 
 def build_outtmpl(output_dir: str, template: str) -> str:

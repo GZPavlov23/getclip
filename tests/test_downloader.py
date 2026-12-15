@@ -62,3 +62,29 @@ def test_yt_dlp_only_loads_the_four_supported_sites():
 def test_download_options_restrict_extractors(tmp_path):
     options = _build_ydl_options(DownloadJob(url="https://youtu.be/abc", output_dir=str(tmp_path)), None)
     assert options["allowed_extractors"] == ALLOWED_EXTRACTORS
+
+
+# Titles an uploader could choose to try to break out of a quoted string.
+HOSTILE_TITLES = [
+    "x’,'',1);Start-Process calc;#",   # PowerShell treats ’ as a quote mark
+    "x'); Start-Process calc; #",
+    'x" & (do shell script "id") & "',
+    "x\\",
+    "$(Start-Process calc)",
+]
+
+
+@pytest.mark.parametrize("title", HOSTILE_TITLES)
+@pytest.mark.parametrize("system", ["Darwin", "Windows", "Linux"])
+def test_notification_text_is_never_part_of_the_script(system, title):
+    from getclip.services.downloader import notification_command
+
+    command, extra_env = notification_command(system, "GetClip", f"Finished: {title}")
+    if system == "Windows":
+        assert all(title not in part for part in command)
+        assert extra_env["GETCLIP_NOTIFY_MESSAGE"] == f"Finished: {title}"
+    else:
+        # The text is only ever a separate argument after "--", never inside an -e script line.
+        split = command.index("--")
+        assert all(title not in part for part in command[:split])
+        assert command[split + 1:] == ["GetClip", f"Finished: {title}"]
