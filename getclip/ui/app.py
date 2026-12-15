@@ -22,7 +22,8 @@ from getclip.core.url_utils import (
     detect_source_type, is_playlist_url, is_supported_url, SOURCE_HINTS, SUPPORTED_SITES_MESSAGE,
 )
 from getclip.services.downloader import (
-    DownloadCancelledError, describe_progress, fetch_playlist, fetch_preview, reveal_in_file_manager, run_download,
+    DownloadCancelledError, describe_progress, fetch_playlist, fetch_preview, open_file, reveal_in_file_manager,
+    run_download,
     send_notification,
 )
 from getclip.services.updater import (
@@ -621,6 +622,9 @@ class GetClipApp:
         update_row = ctk.CTkFrame(about, fg_color="transparent")
         update_row.pack(anchor="w", padx=22, pady=(12, 6))
         self._secondary_button(update_row, "Check for updates", self._check_for_updates, width=170).pack(side="left")
+        self._secondary_button(
+            update_row, "Open-source licenses", lambda: open_file(resource_path("THIRD-PARTY-NOTICES.txt")), width=190,
+        ).pack(side="right", padx=(10, 0))
         self.update_now_btn = self._primary_button(update_row, "Update now", self._start_update, width=170)
         ctk.CTkLabel(
             about, textvariable=self.update_status_var, font=self.font_small, text_color=MUTED,

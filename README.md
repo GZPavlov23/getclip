@@ -259,4 +259,4 @@ Bug reports and ideas are welcome in [Issues](https://github.com/GZPavlov23/getc
 
 ## License
 
-[MIT](LICENSE)
+GetClip's own code is under the [MIT License](LICENSE). The apps also include other open-source software, including FFmpeg under the GPL; see [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) and the [licenses](licenses) folder. In the app, **Settings → Open-source licenses** shows the same list.

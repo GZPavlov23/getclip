@@ -3,7 +3,11 @@ import sys
 sys.path.insert(0, SPECPATH)
 from getclip.core.config import APP_VERSION
 
-a = Analysis(["main.py"], datas=[("assets/icon.png", "assets")])
+# The licenses travel with the app: FFmpeg's GPL requires it, and the others ask for it.
+a = Analysis(
+    ["main.py"],
+    datas=[("assets/icon.png", "assets"), ("THIRD-PARTY-NOTICES.txt", "."), ("LICENSE", "."), ("licenses", "licenses")],
+)
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

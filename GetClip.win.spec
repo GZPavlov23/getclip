@@ -6,7 +6,11 @@
 #   dist/GetClip/     the same app as a folder, which the installer (installer/GetClip.iss)
 #                     copies into place; it starts faster because nothing needs unpacking
 
-a = Analysis(["main.py"], datas=[("assets/icon.png", "assets")])
+# The licenses travel with the app: FFmpeg's GPL requires it, and the others ask for it.
+a = Analysis(
+    ["main.py"],
+    datas=[("assets/icon.png", "assets"), ("THIRD-PARTY-NOTICES.txt", "."), ("LICENSE", "."), ("licenses", "licenses")],
+)
 pyz = PYZ(a.pure)
 
 portable = EXE(

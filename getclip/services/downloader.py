@@ -370,6 +370,17 @@ def _video_format_string(job: DownloadJob) -> str:
         f"/best{height_filter}"
     )
 
+def open_file(path: str) -> None:
+    """Open a file in its usual app (a text editor for .txt)."""
+    system = platform.system()
+    if system == "Darwin":
+        subprocess.run(["open", "--", path])
+    elif system == "Windows":
+        os.startfile(path)
+    else:
+        subprocess.run(["xdg-open", path])
+
+
 def reveal_in_file_manager(path: str) -> None:
     system = platform.system()
 

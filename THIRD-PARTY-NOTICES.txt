@@ -1,0 +1,72 @@
+GetClip - third-party software
+==============================
+
+GetClip itself is released under the MIT License (see LICENSE). The apps on the
+Releases page also contain the software below, each under its own license. The
+full license texts are in the "licenses" folder that comes with GetClip.
+
+
+FFmpeg
+------
+Used to join, trim and convert video and audio.
+License: GNU General Public License, version 2 or later (licenses/GPL-2.0.txt).
+The included builds are configured with --enable-gpl and contain x264 and x265,
+so the GPL applies to them.
+The FFmpeg programs come from the imageio-ffmpeg package (version 9.0 on Mac with
+Apple Silicon, 9.0.2 on Intel Macs and Windows) and are not modified by GetClip.
+Source code:
+  - FFmpeg: https://ffmpeg.org/download.html (all releases: https://ffmpeg.org/releases/)
+  - How these builds are made: https://github.com/imageio/imageio-binaries
+  - To get the exact source code of the FFmpeg included in a GetClip release,
+    open an issue at https://github.com/GZPavlov23/getclip/issues and it will be
+    provided. This offer is valid for three years from that release.
+
+yt-dlp
+------
+Downloads the videos.
+License: The Unlicense (licenses/yt-dlp.txt). https://github.com/yt-dlp/yt-dlp
+
+CustomTkinter
+-------------
+The user interface.
+License: MIT (licenses/customtkinter.txt). https://github.com/TomSchimansky/CustomTkinter
+
+darkdetect
+----------
+Used by CustomTkinter to follow the system's dark mode.
+License: BSD 3-Clause (licenses/darkdetect.txt). https://github.com/albertosottile/darkdetect
+
+packaging
+---------
+Used by CustomTkinter.
+License: Apache 2.0 or BSD 2-Clause (licenses/packaging.txt). https://github.com/pypa/packaging
+
+Pillow
+------
+Thumbnails and the app icon.
+License: MIT-CMU (licenses/Pillow.txt), including the licenses of the image
+libraries it contains. https://github.com/python-pillow/Pillow
+
+imageio-ffmpeg
+--------------
+Provides the FFmpeg programs above.
+License: BSD 2-Clause (licenses/imageio-ffmpeg.txt). https://github.com/imageio/imageio-ffmpeg
+
+certifi
+-------
+The list of trusted certificates used for secure connections.
+License: Mozilla Public License 2.0 (licenses/certifi.txt).
+Source code: https://github.com/certifi/python-certifi
+
+Python
+------
+The apps include the Python interpreter and its standard library.
+License: Python Software Foundation License. https://docs.python.org/3/license.html
+This includes Tcl/Tk (BSD-style license, https://www.tcl.tk/software/tcltk/license.html)
+and OpenSSL (Apache 2.0, https://www.openssl.org/source/license.html).
+
+PyInstaller
+-----------
+Packages the apps. Its bootloader, which starts GetClip, is covered by the GPL
+with an exception that allows it to be used in apps under any license.
+https://github.com/pyinstaller/pyinstaller
