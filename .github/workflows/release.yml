@@ -40,6 +40,19 @@ jobs:
           $version = python -c "from getclip.core.config import APP_VERSION; print(APP_VERSION)"
           & $iscc "/DAppVersion=$version" installer\GetClip.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check the installer installs and uninstalls
+        shell: pwsh
+        run: |
+          Start-Process dist\GetClip-Setup.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\GetClip"
+          foreach ($file in "GetClip.exe", "unins000.exe", "_internal\imageio_ffmpeg\binaries", "_internal\certifi\cacert.pem") {
+            if (-not (Test-Path "$app\$file")) { throw "Not installed: $file" }
+          }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\GetClip.lnk")) { throw "No Start menu shortcut" }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait
+          Start-Sleep -Seconds 5
+          if (Test-Path "$app\GetClip.exe") { throw "Uninstalling left GetClip.exe behind" }
+          Write-Output "Installed to $app, then uninstalled cleanly."
       - uses: actions/upload-artifact@v4
         with:
           name: GetClip-windows
