@@ -1,87 +1,158 @@
+<div align="center">
+
+<img src="assets/icon.png" alt="GetClip logo" width="96">
+
 # GetClip
 
-A simple desktop app for downloading YouTube, TikTok, Instagram, and Twitch clips/VODs as MP4 or MP3 — with optional timestamp trimming, a live preview before you download, custom filename templates, and a batch queue for grabbing multiple videos at once.
+**Paste a link, get the video.** A small desktop app for saving YouTube, TikTok, Instagram and Twitch videos as MP4 or MP3, with trimming, a batch queue and a live preview.
 
-![Python](https://img.shields.io/badge/python-3.10%2B-blue)
-![License](https://img.shields.io/badge/license-MIT-green)
+[![Latest release](https://img.shields.io/github/v/release/GZPavlov23/getclip)](https://github.com/GZPavlov23/getclip/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)
-![Latest Release](https://img.shields.io/github/v/release/GZPavlov23/getclip)
+![Python](https://img.shields.io/badge/python-3.10%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-![GetClip's Download page in dark mode](assets/screenshot1.png)
+**[Download for Windows](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip.exe)** · **[Download for Mac](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip.zip)** · [All releases](https://github.com/GZPavlov23/getclip/releases)
 
-| Light mode | Queue | History |
-|---|---|---|
-| ![Download page in light mode](assets/screenshot-light.png) | ![Queue page](assets/screenshot-queue.png) | ![History page](assets/screenshot-history.png) |
+<img src="assets/screenshots/download-dark.png" alt="GetClip's Download page in dark mode, showing a pasted YouTube link with its thumbnail, title and duration, and the format, trim and save options below" width="760">
 
-## Download
-
-Grab the latest macOS build from the [Releases page](https://github.com/GZPavlov23/getclip/releases) — unzip `GetClip.zip` and double-click `GetClip.app`. No Python or terminal required.
-
-> Since this isn't signed with an Apple Developer certificate, the first time you open it you'll need to **right-click → Open → Open** to bypass Gatekeeper's warning.
-
-On Windows, download `GetClip.exe` from the [Releases page](https://github.com/GZPavlov23/getclip/releases) and run it — ffmpeg is bundled in. Since it isn't signed, Windows SmartScreen will warn you the first time: click **More info → Run anyway**.
+</div>
 
 ## Features
 
-- **YouTube, TikTok, Instagram, and Twitch clips/VODs** — auto-detected from the pasted URL, with a contextual hint (e.g. trimming recommended for long VODs)
-- **Live preview** — see the title, thumbnail, and duration before committing to a download
-- **MP4 or MP3** output, with quality options for video
-- **Timestamp trimming** — grab just the section you need by typing start and end times like `1:30` or `1:02:03`
-- **Custom filename templates** — save files as `{date}_{title}`, `{channel}_{title}`, or any combination
-- **Recent folders** — quickly switch between your last few used save locations
-- **Batch queue** — add several videos and download them one after another
-- **Download history** — a searchable log of everything you've downloaded, with double-click to reveal in Finder/Explorer
-- **Native notifications** — get notified when a download or queue finishes
-- **Dark/light theme toggle**
-- **Update checker** — see if a newer version is available, right from the Settings page
+- **Four sites, one box.** Paste a YouTube, TikTok, Instagram or Twitch link and GetClip works out what it is.
+- **See it before you save it.** The thumbnail, title and duration appear as soon as you paste.
+- **MP4 or MP3.** Pick a video quality (Best, 1080p, 720p or 480p), or save just the audio.
+- **Download only the part you need.** Type a start and end time like `1:30` or `1:02:03`.
+- **Queue up a batch.** Add several videos and download them one after another.
+- **Find past downloads.** Search your history and double-click a row to open its folder.
+- **Name files your way.** Use `{title}`, `{channel}` and `{date}`, for example `{date}_{title}`.
+- **Small comforts.** A list of recent save folders, a notification when a download finishes, dark and light mode, and an update checker.
 
-## Running from source
+<table>
+  <tr>
+    <td><img src="assets/screenshots/download-light.png" alt="Download page in light mode"></td>
+    <td><img src="assets/screenshots/queue.png" alt="Queue page with one finished, one downloading and two waiting videos"></td>
+    <td><img src="assets/screenshots/history.png" alt="History page with a search box and a list of past downloads"></td>
+  </tr>
+  <tr>
+    <td align="center">Light mode</td>
+    <td align="center">Queue</td>
+    <td align="center">History</td>
+  </tr>
+</table>
 
-If you'd rather run it with Python directly (e.g. to modify the code):
+## Install
 
-### Requirements
-- Python 3.10+
-- [ffmpeg](https://ffmpeg.org/download.html) installed and on your PATH
+### Windows
 
-### Setup
+1. Download **[GetClip.exe](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip.exe)**.
+2. Double-click it. There's nothing to install, and ffmpeg is built in.
+
+The app isn't signed, so the first time you open it Windows SmartScreen will show a warning. Click **More info → Run anyway**.
+
+### macOS (Apple Silicon)
+
+1. Install ffmpeg, which GetClip uses to join and convert video. With [Homebrew](https://brew.sh): `brew install ffmpeg`
+2. Download **[GetClip.zip](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip.zip)**, unzip it and drag `GetClip.app` into Applications.
+3. The app isn't signed, so the first time you open it, **right-click it → Open → Open**.
+
+The Mac build is for Apple Silicon (M1 and newer). On an Intel Mac, [run it from source](#run-from-source).
+
+## How to use it
+
+1. Copy a video link and click **Paste**, or paste it into the box.
+2. Check the preview, then choose **MP4** or **MP3**.
+3. To save only part of the video, turn on **Trim** and type the start and end times.
+4. Click **Download**, or **Add to queue** to collect several videos and start them together from the Queue page.
+
+When a download finishes, click **Show in Finder** (or **Show in Explorer**) to go to the file.
+
+## FAQ
+
+<details>
+<summary><b>Downloads fail on my Mac.</b></summary>
+
+GetClip needs ffmpeg for most downloads. Install it with `brew install ffmpeg`, then reopen GetClip. It looks for ffmpeg in Homebrew's usual folders, `/opt/homebrew/bin` and `/usr/local/bin`.
+</details>
+
+<details>
+<summary><b>An Instagram or TikTok link won't download.</b></summary>
+
+Posts from private accounts can't be downloaded, and neither can some Reels. Check that the link opens in a browser where you're logged out.
+</details>
+
+<details>
+<summary><b>A Twitch link says it's a channel.</b></summary>
+
+GetClip downloads clips and past broadcasts (VODs), not live streams. Open the channel's **Videos** tab and copy the link of a specific VOD or clip.
+</details>
+
+<details>
+<summary><b>Where are my settings and history kept?</b></summary>
+
+- macOS: `~/Library/Application Support/GetClip/settings.json`
+- Windows: `%APPDATA%\GetClip\settings.json`
+
+Delete that file to reset GetClip.
+</details>
+
+<details>
+<summary><b>Can I download anything with it?</b></summary>
+
+Only download videos you have the right to save, such as your own uploads or content its owner lets you download. Check each site's terms of service.
+</details>
+
+## Run from source
+
+You need Python 3.10 or newer and [ffmpeg](https://ffmpeg.org/download.html) on your PATH.
+
 ```bash
 git clone https://github.com/GZPavlov23/getclip.git
 cd getclip
 python3 -m venv venv
-source venv/bin/activate
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 python3 main.py
 ```
 
-### Building the app yourself
-```bash
-./build.sh
-```
-This produces `dist/GetClip.app`.
+Run the tests with:
 
-### Building for Windows
-Run these on an actual Windows machine (PyInstaller can't cross-compile):
-```powershell
-git clone https://github.com/GZPavlov23/getclip.git
-cd getclip
-python -m venv venv
-venv\Scripts\activate
-pip install -r requirements.txt
-pip install pyinstaller
-
-REM optional: bundles ffmpeg into the .exe so users don't need it installed
-python scripts\fetch_ffmpeg_windows.py
-
-pyinstaller GetClip.win.spec
-```
-This produces `dist/GetClip.exe`. Without the ffmpeg step, the app still works but relies on ffmpeg being available on the end user's PATH.
-
-### Running the tests
 ```bash
 pip install -r requirements-dev.txt
 python3 -m pytest
 ```
 
+## Build the apps
+
+**macOS:** with the virtual environment active, run `./build.sh`. It creates `dist/GetClip.app` and `dist/GetClip.zip`.
+
+**Windows:** PyInstaller can only build a Windows app on Windows. You have two options:
+
+- **On GitHub:** open the **Actions** tab, choose **Build Windows exe** and click **Run workflow**. Pushing a tag like `v1.0.0` also starts it. The `.exe` is attached to the finished run.
+- **On a Windows PC:**
+  ```powershell
+  pip install -r requirements.txt pyinstaller
+  python scripts\fetch_ffmpeg_windows.py   # optional: bundles ffmpeg into the .exe
+  pyinstaller GetClip.win.spec
+  ```
+  This creates `dist\GetClip.exe`.
+
 ## Project structure
 
-This project follows a simple three-layer architecture:
+The code is split into three layers. Each layer only uses the layers listed above it.
+
+| Folder | What's in it |
+|---|---|
+| [`getclip/core/`](getclip/core) | Plain data and rules: download options, link detection, trim-time parsing and the settings file. No downloading or UI. |
+| [`getclip/services/`](getclip/services) | Talking to the outside world: downloading with yt-dlp, notifications, opening Finder or Explorer, and checking GitHub for updates. |
+| [`getclip/ui/`](getclip/ui) | The CustomTkinter window and thumbnail loading. |
+| [`tests/`](tests) | pytest tests for the core and services layers. |
+| [`scripts/`](scripts) | Build helpers, such as downloading ffmpeg for the Windows build. |
+
+## Built with
+
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) for downloading, [ffmpeg](https://ffmpeg.org) for joining and converting, [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) for the interface, and [PyInstaller](https://pyinstaller.org) to package the apps.
+
+## License
+
+[MIT](LICENSE)
