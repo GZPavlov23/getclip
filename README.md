@@ -41,6 +41,17 @@
   </tr>
 </table>
 
+## Supported sites
+
+| Site | What works |
+|---|---|
+| YouTube | Videos, Shorts and `youtu.be` short links |
+| TikTok | Videos, including `vm.tiktok.com` short links |
+| Instagram | Posts and Reels from public accounts |
+| Twitch | Clips and past broadcasts (VODs), but not live streams |
+
+GetClip refuses links from any other site. It checks the link's web address, and it only lets its download engine, yt-dlp, load the code for these four sites.
+
 ## Install
 
 ### Windows
@@ -97,10 +108,23 @@ Delete that file to reset GetClip.
 </details>
 
 <details>
+<summary><b>A link that used to work has stopped working.</b></summary>
+
+Video sites change often, and yt-dlp is updated to keep up. Download the [latest GetClip release](https://github.com/GZPavlov23/getclip/releases/latest), or, if you run from source, update with `pip install -U yt-dlp`.
+</details>
+
+<details>
 <summary><b>Can I download anything with it?</b></summary>
 
 Only download videos you have the right to save, such as your own uploads or content its owner lets you download. Check each site's terms of service.
 </details>
+
+## Privacy
+
+GetClip has no account, no analytics and no tracking. Your settings and history stay in a file on your computer. The app only connects to:
+
+- the site of the link you paste, to load its preview and download it
+- GitHub, and only when you click **Check for updates**
 
 ## Run from source
 
@@ -148,6 +172,30 @@ The code is split into three layers. Each layer only uses the layers listed abov
 | [`getclip/ui/`](getclip/ui) | The CustomTkinter window and thumbnail loading. |
 | [`tests/`](tests) | pytest tests for the core and services layers. |
 | [`scripts/`](scripts) | Build helpers, such as downloading ffmpeg for the Windows build. |
+
+## Contributing
+
+Bug reports and ideas are welcome in [Issues](https://github.com/GZPavlov23/getclip/issues). If you send a pull request:
+
+1. Keep to the layers described in [Project structure](#project-structure).
+2. Add or update tests for changes in `core/` or `services/`, and check that `python3 -m pytest` passes.
+3. Describe what changed and why.
+
+## Changelog
+
+**v0.3.0**
+- Only the four supported sites can be downloaded from. Links that just mention one of them are refused too.
+
+**v0.2.0**
+- New design: sidebar layout, a large link box with a Paste button, a preview that appears once you paste, and trim times you type in.
+- Windows app, with ffmpeg built in.
+- TikTok and Instagram support.
+- Fixed downloads that failed without an error, and saved video as H.264 so it plays everywhere.
+- The Mac app now finds ffmpeg installed with Homebrew.
+- Searchable download history, filename templates, recent save folders, notifications, a dark/light switch and an update checker.
+
+**v0.1.0**
+- First release, for macOS: YouTube and Twitch, MP4 and MP3, a live preview, trimming and a queue.
 
 ## Built with
 

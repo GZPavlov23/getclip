@@ -12,7 +12,7 @@ from getclip.core.config import APP_NAME, APP_VERSION, DEFAULT_OUTPUT_DIR, resou
 from getclip.core.models import DownloadJob, MediaFormat, Quality, QueueItem, QueueStatus
 from getclip.core.settings import load_settings, save_settings, add_recent_folder, add_history_entry, clear_history
 from getclip.core.timecode import parse_timestamp
-from getclip.core.url_utils import detect_source_type, SOURCE_HINTS
+from getclip.core.url_utils import detect_source_type, is_supported_url, SOURCE_HINTS, SUPPORTED_SITES_MESSAGE
 from getclip.services.downloader import run_download, fetch_preview, reveal_in_file_manager, send_notification
 from getclip.services.updater import check_for_update
 from getclip.ui.thumbnail import load_thumbnail
@@ -600,6 +600,12 @@ class GetClipApp:
             return
 
         self.preview_card.grid()
+        self._debounce_id = None
+        if not is_supported_url(url):
+            self.preview_title_var.set("This site isn't supported")
+            self.preview_meta_var.set(SUPPORTED_SITES_MESSAGE)
+            return
+
         self.preview_title_var.set("Loading preview…")
         self._debounce_id = self.root.after(PREVIEW_DEBOUNCE_MS, lambda: self._start_preview_fetch(url))
 
@@ -770,6 +776,10 @@ class GetClipApp:
         if not url:
             messagebox.showerror("Missing link", "Paste a link first.", parent=self.root)
             self.url_entry.focus_set()
+            return None
+
+        if not is_supported_url(url):
+            messagebox.showerror("Site not supported", SUPPORTED_SITES_MESSAGE, parent=self.root)
             return None
 
         try:

@@ -8,6 +8,21 @@ import yt_dlp
 
 from getclip.core.config import resource_path
 from getclip.core.models import DownloadJob, MediaFormat, VideoPreview
+from getclip.core.url_utils import SUPPORTED_SITES_MESSAGE, is_supported_url
+
+# yt-dlp handles over a thousand sites, adult ones included. Load only the handlers for the
+# four sites GetClip supports, so nothing else can be downloaded even if a link gets past
+# is_supported_url. Each pattern must match a handler's whole name (case-insensitive).
+ALLOWED_EXTRACTORS = ["youtube.*", "youtubeytbe", "twitch.*", "tiktok.*", "vm\\.tiktok", "instagram.*"]
+
+
+class UnsupportedSiteError(ValueError):
+    pass
+
+
+def _require_supported(url: str) -> None:
+    if not is_supported_url(url):
+        raise UnsupportedSiteError(SUPPORTED_SITES_MESSAGE)
 
 PLACEHOLDER_MAP = {
     "{title}": "%(title)s",
@@ -48,7 +63,9 @@ def build_outtmpl(output_dir: str, template: str) -> str:
 ProgressCallback = Callable[[dict], None]
 
 def fetch_preview(url: str) -> VideoPreview:
+    _require_supported(url)
     options = {
+        "allowed_extractors": ALLOWED_EXTRACTORS,
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
@@ -81,6 +98,7 @@ def _pick_thumbnail_url(info: dict, target_width: int) -> str | None:
     return sized[-1]["url"]
 
 def run_download(job: DownloadJob, on_progress: Optional[ProgressCallback] = None) -> str:
+    _require_supported(job.url)
     ydl_opts = _build_ydl_options(job, on_progress)
 
     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -94,6 +112,7 @@ def run_download(job: DownloadJob, on_progress: Optional[ProgressCallback] = Non
 
 def _build_ydl_options(job: DownloadJob, on_progress: Optional[ProgressCallback]) -> dict:
     options = {
+        "allowed_extractors": ALLOWED_EXTRACTORS,
         "outtmpl": build_outtmpl(job.output_dir, job.filename_template),
         "noplaylist": True,
         "quiet": True,
