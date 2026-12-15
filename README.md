@@ -4,16 +4,16 @@
 
 # GetClip
 
-**Paste a link, get the video.** A small desktop app for saving YouTube, TikTok, Instagram and Twitch videos as MP4 or MP3, with trimming, a batch queue and a live preview.
+**Paste a link, get the video.** A small desktop app for saving YouTube, TikTok, Instagram and Twitch videos as MP4 or MP3, with trimming, playlists, a batch queue and a live preview.
 
 [![Latest release](https://img.shields.io/github/v/release/GZPavlov23/getclip)](https://github.com/GZPavlov23/getclip/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-**[Download for Windows](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip.exe)** · **[Download for Mac](https://github.com/GZPavlov23/getclip/releases/latest)** · [All releases](https://github.com/GZPavlov23/getclip/releases)
+**[Download for Windows](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip-Setup.exe)** · **[Download for Mac](https://github.com/GZPavlov23/getclip/releases/latest)** · [All releases](https://github.com/GZPavlov23/getclip/releases)
 
-<img src="assets/screenshots/download-dark-v0.4.png" alt="GetClip's Download page in dark mode, showing a pasted YouTube link with its thumbnail, title and duration, and the format, trim and save options below" width="760">
+<img src="assets/screenshots/download-dark-v0.5.png" alt="GetClip's Download page in dark mode, showing a pasted YouTube link with its thumbnail, title and duration, and the format, trim and save options below" width="760">
 
 </div>
 
@@ -24,23 +24,31 @@
 - **MP4 or MP3.** Pick a video quality (Best, 1080p, 720p or 480p), or save just the audio.
 - **Download only the part you need.** Type a start time; the end is filled in with the video's length, and GetClip warns you if a time is past the end.
 - **Subtitles.** Save YouTube subtitles as `.srt` files, in English and your computer's language.
-- **Queue up a batch.** Add several videos, reorder or remove them, and retry the ones that failed. The queue is still there after you quit.
+- **Whole playlists.** Paste a YouTube playlist link, untick the videos you don't want, and the rest go into the queue.
+- **Queue up a batch.** Add several videos, reorder or remove them, and retry the ones that failed. The queue is still there after you quit. Every video shows its thumbnail, in the queue and in your history.
 - **Stay in control.** See the download speed and time left, and cancel at any time. Half-finished files are cleaned up.
 - **Plain-language errors.** "This video is private" instead of a wall of technical text.
 - **Find past downloads.** Search your history and double-click a row to open its folder.
 - **Name files your way.** Use `{title}`, `{channel}` and `{date}`, for example `{date}_{title}`.
 - **Remembers your choices.** Format, quality, subtitles and file name stay as you last used them.
 - **Nothing else to install.** ffmpeg is built in on Windows and Mac.
-- **Small comforts.** A list of recent save folders, a notification when a download finishes, dark and light mode, and an update checker.
+- **Updates itself.** When a new version is out, GetClip tells you, and **Update now** installs it and reopens the app.
+- **Small comforts.** A list of recent save folders, a notification when a download finishes, messages inside the window instead of pop-ups, and dark and light mode.
 
 <table>
   <tr>
-    <td><img src="assets/screenshots/download-light-v0.4.png" alt="Download page in light mode"></td>
-    <td><img src="assets/screenshots/queue-v0.4.png" alt="Queue page with move, remove and retry buttons, and finished, downloading, waiting and failed videos"></td>
-    <td><img src="assets/screenshots/history-v0.4.png" alt="History page with a search box and a list of past downloads"></td>
+    <td width="50%"><img src="assets/screenshots/download-light-v0.5.png" alt="Download page in light mode"></td>
+    <td width="50%"><img src="assets/screenshots/playlist-v0.5.png" alt="The Choose videos window for a YouTube playlist: each video has its thumbnail, title, length and a tick, and one video is unticked"></td>
   </tr>
   <tr>
     <td align="center">Light mode</td>
+    <td align="center">Picking videos from a playlist</td>
+  </tr>
+  <tr>
+    <td><img src="assets/screenshots/queue-v0.5.png" alt="Queue page with thumbnails, and finished, downloading, waiting and failed videos"></td>
+    <td><img src="assets/screenshots/history-v0.5.png" alt="History page with a search box and past downloads with their thumbnails"></td>
+  </tr>
+  <tr>
     <td align="center">Queue</td>
     <td align="center">History</td>
   </tr>
@@ -50,7 +58,7 @@
 
 | Site | What works |
 |---|---|
-| YouTube | Videos, Shorts and `youtu.be` short links |
+| YouTube | Videos, Shorts, playlists and `youtu.be` short links |
 | TikTok | Videos, including `vm.tiktok.com` short links |
 | Instagram | Posts and Reels from public accounts |
 | Twitch | Clips and past broadcasts (VODs), but not live streams |
@@ -61,10 +69,14 @@ GetClip refuses links from any other site. It checks the link's web address, and
 
 ### Windows
 
-1. Download **[GetClip.exe](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip.exe)**.
-2. Double-click it. There's nothing to install.
+1. Download **[GetClip-Setup.exe](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip-Setup.exe)**.
+2. Double-click it and follow the steps. It doesn't ask for an administrator password, and it adds GetClip to the Start menu.
 
-The app isn't signed, so the first time you open it Windows SmartScreen will show a warning. Click **More info → Run anyway**.
+To remove GetClip later, go to **Settings → Apps → Installed apps**, find GetClip and choose **Uninstall**.
+
+Rather not install anything? Download **[GetClip.exe](https://github.com/GZPavlov23/getclip/releases/latest/download/GetClip.exe)** instead and double-click it. It runs from wherever you put it, but takes a few seconds longer to open.
+
+The app isn't signed, so the first time you open it Windows SmartScreen may show a warning. Click **More info → Run anyway**.
 
 ### macOS
 
@@ -84,6 +96,8 @@ The app isn't signed, so the first time you open it Windows SmartScreen will sho
    - To save only part of the video, turn on **Trim to part of the video** and type the start time. The end is filled in with the video's length; change it if you want to stop earlier.
    - To get subtitles, turn on **Subtitles (.srt)**. They're saved next to the video.
 4. Click **Download**, or **Add to queue** to collect several videos and start them together from the Queue page.
+
+For a YouTube playlist, paste the playlist's link (the one with `/playlist?list=` in it) and click **Choose videos…**. Click a video to leave it out, then **Download** or **Add to queue**. Every video uses the format, quality and folder you chose.
 
 While a download runs, the bottom of the window shows its speed and time left, and **Cancel** stops it. When it finishes, click **Show in Finder** (or **Show in Explorer**) to go to the file.
 
@@ -201,6 +215,15 @@ Bug reports and ideas are welcome in [Issues](https://github.com/GZPavlov23/getc
 3. Describe what changed and why.
 
 ## Changelog
+
+**v0.5.0**
+- **Playlists:** paste a YouTube playlist link, choose which videos you want, and they go into the queue.
+- **Thumbnails** in the Queue and History lists.
+- **Updates inside the app:** GetClip checks for a new version when it opens (you can turn this off in Settings) and installs it with one click.
+- **A Windows installer**, `GetClip-Setup.exe`, with a Start menu shortcut and an uninstaller. The single `GetClip.exe` is still there too.
+- Messages now appear inside the window instead of as pop-up dialogs.
+- A new app icon.
+- Fixed: the Mac app couldn't make secure connections on most Macs, so previews and downloads failed. It now brings its own list of trusted certificates.
 
 **v0.4.0**
 - **Cancel** a download or the whole queue. Half-finished files are deleted.
